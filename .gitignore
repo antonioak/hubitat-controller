@@ -1,0 +1,26 @@
+node_modules
+dist
+dist-ssr
+*.local
+*.tsbuildinfo
+
+# Local env / secrets — never commit the real config with the Maker API token
+.env
+.env.*
+!.env.example
+public/shc-config.json
+shc-config.json
+house.json
+
+# Personal planning doc (contains author name + home details) — keep out of the public repo
+Requirements.docx
+
+# Editor
+.vscode/*
+!.vscode/extensions.json
+# Claude Code local permissions — records ad-hoc commands (can capture tokens/IPs)
+.claude/settings.local.json
+.idea
+.DS_Store
+*~
+~$*

@@ -1,0 +1,28 @@
+{
+  "appId": "REPLACE_WITH_MAKER_API_APP_ID",
+  "token": "REPLACE_WITH_MAKER_API_ACCESS_TOKEN",
+  "hubUrl": "",
+  "pollIntervalMs": 30000,
+  "lightTransitionSeconds": 0,
+  "announcementPrefix": "Hello",
+  "announcementRepeat": 1,
+  "announcementRepeatDelay": 4,
+  "quickPhrases": [
+    "Dinner is ready",
+    "I am ready to go",
+    "It is time to wake up",
+    "I am going to bed",
+    "Can you come upstairs",
+    "Can you come downstairs"
+  ],
+  "appLinks": [
+    { "match": "Sonos", "label": "Open in Sonos", "url": "sonos://" },
+    { "match": "Ecobee", "label": "Open in Ecobee", "url": "ecobee://" },
+    { "match": "Tapo", "label": "Open in Tapo", "url": "https://www.tapo.com" },
+    { "match": "Chromecast", "label": "Open in Google Home", "url": "https://home.google.com" }
+  ],
+  "content": [
+    { "play": "loadPlaylist", "number": 1, "label": "My Playlist", "icon": "music" },
+    { "play": "loadFavorite", "number": 1, "label": "My Radio Station", "icon": "radio" }
+  ]
+}

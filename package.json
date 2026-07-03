@@ -1,0 +1,29 @@
+{
+  "name": "smart-home-controller",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Custom controller web app for a Hubitat C-8 Pro smart home (Aurora design).",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "build:hub": "npm run build && node -e \"require('fs').copyFileSync('dist/index.html','dist/dashboard.html')\"",
+    "preview": "vite preview",
+    "typecheck": "tsc -b --noEmit"
+  },
+  "dependencies": {
+    "@tabler/icons-react": "^3.34.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "zustand": "^5.0.5"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.0",
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "@vitejs/plugin-react": "^4.6.0",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.5",
+    "vite-plugin-singlefile": "^2.2.0"
+  }
+}

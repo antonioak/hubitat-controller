@@ -1,0 +1,34 @@
+import { useEffect } from "react";
+import { useStore } from "./state/store";
+import { RoomRail } from "./components/RoomRail";
+import { Topbar } from "./components/Topbar";
+import { SceneChips } from "./components/SceneChips";
+import { DeviceGrid } from "./components/DeviceGrid";
+import { VoiceBar } from "./components/VoiceBar";
+import { DeviceDetail } from "./components/DeviceDetail";
+
+export function App() {
+  const ready = useStore((s) => s.ready);
+  const init = useStore((s) => s.init);
+
+  useEffect(() => {
+    void init();
+  }, [init]);
+
+  if (!ready) {
+    return <div className="loading">Connecting to your home…</div>;
+  }
+
+  return (
+    <div className="app">
+      <RoomRail />
+      <main className="main">
+        <Topbar />
+        <SceneChips />
+        <DeviceGrid />
+        <VoiceBar />
+      </main>
+      <DeviceDetail />
+    </div>
+  );
+}

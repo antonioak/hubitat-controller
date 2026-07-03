@@ -1,0 +1,249 @@
+import { create } from "zustand";
+import type { AppLink, AttrValue, ConnectionStatus, ContentItem, Device, DeviceEvent, HubClient, HouseModel } from "../model/types";
+import { DEFAULT_HOUSE } from "../model/house";
+import { deriveHouse } from "../model/deriveHouse";
+import { loadConfig } from "../api/config";
+import { DemoClient } from "../api/demo";
+import { DEMO_CONTENT } from "../data/demoContent";
+import { HubitatClient } from "../api/hubitat";
+import { groupCommandTarget } from "../lib/sonos";
+
+const ROOM_KEY = "shc.defaultRoom";
+
+function parseAllowedRooms(): string[] {
+  const param = new URLSearchParams(window.location.search).get("rooms");
+  if (!param) return [];
+  return param.split(",").map((s) => s.trim()).filter(Boolean);
+}
+
+function initialRoom(house: HouseModel, allowedRooms: string[]): string {
+  const visible = allowedRooms.length ? house.rooms.filter((r) => allowedRooms.includes(r.id)) : house.rooms;
+  const fromUrl = new URLSearchParams(window.location.search).get("room");
+  const stored = localStorage.getItem(ROOM_KEY);
+  const candidate = fromUrl ?? stored;
+  if (candidate && visible.some((r) => r.id === candidate)) return candidate;
+  return visible[0]?.id ?? "";
+}
+
+interface AppState {
+  ready: boolean;
+  status: ConnectionStatus;
+  mode: "demo" | "live";
+  devices: Record<string, Device>;
+  house: HouseModel;
+  /** Curated quick-play chips (playlists/favorites) for audio devices. */
+  content: ContentItem[];
+  /** Deep-link entries for the device detail panel "Open in …" button. */
+  appLinks: AppLink[];
+  /** Optional prefix prepended to every announcement, e.g. "Hello". */
+  announcementPrefix: string;
+  /** Number of times to repeat each announcement. */
+  announcementRepeat: number;
+  /** Seconds to wait between announcement repeats. */
+  announcementRepeatDelay: number;
+  /** Quick-phrase buttons shown in the voice bar. */
+  quickPhrases: string[];
+  currentRoom: string;
+  /** Room IDs the user is allowed to see. Empty = unrestricted. Set via ?rooms= URL param. */
+  allowedRooms: string[];
+  /** Device whose detail panel is open, or null. */
+  openDeviceId: string | null;
+  error?: string;
+  init: () => Promise<void>;
+  setRoom: (roomId: string) => void;
+  setDefaultRoom: (roomId: string) => void;
+  openDevice: (deviceId: string | null) => void;
+  sendCommand: (deviceId: string, command: string, arg?: string | number) => void;
+}
+
+let client: HubClient | null = null;
+
+// After we send a command we optimistically set the attribute, then ignore inbound events for
+// that same attribute until the device CONFIRMS the value we chose (an echo equal to it) or a
+// max timeout elapses. A plain time window wasn't enough for slow devices (Tapo switches):
+// stale, out-of-order echoes of intermediate drag values (e.g. "level=34") can arrive seconds
+// after the final "level=100" and clobber it. Holding until the exact value is confirmed — or
+// the timeout — defeats those late echoes while still letting genuine later changes through.
+const SUPPRESS_MAX_MS = 5000;
+interface PendingCommand {
+  value: AttrValue;
+  until: number;
+}
+const pending: Record<string, PendingCommand> = {};
+const suppressKey = (id: string, attr: string) => `${id}:${attr}`;
+const sameValue = (a: AttrValue, b: AttrValue) => String(a) === String(b);
+
+const suppressAttr = (id: string, attr: string, value: AttrValue) => {
+  pending[suppressKey(id, attr)] = { value, until: Date.now() + SUPPRESS_MAX_MS };
+};
+// True while we're still waiting for the device to confirm a just-sent value for this attr.
+const isPending = (id: string, attr: string) => {
+  const p = pending[suppressKey(id, attr)];
+  return !!p && Date.now() <= p.until;
+};
+// Decide whether to drop an inbound echo. Drops stale values until the chosen value is
+// confirmed (or the window expires), at which point suppression is cleared.
+const shouldIgnoreEvent = (id: string, attr: string, value: AttrValue) => {
+  const key = suppressKey(id, attr);
+  const p = pending[key];
+  if (!p) return false;
+  if (Date.now() > p.until || sameValue(value, p.value)) {
+    delete pending[key];
+    return false;
+  }
+  return true;
+};
+
+export const useStore = create<AppState>((set, get) => ({
+  ready: false,
+  status: "connecting",
+  mode: "demo",
+  devices: {},
+  house: DEFAULT_HOUSE,
+  content: [],
+  appLinks: [],
+  announcementPrefix: "",
+  announcementRepeat: 1,
+  announcementRepeatDelay: 4,
+  quickPhrases: [],
+  currentRoom: "",
+  allowedRooms: parseAllowedRooms(),
+  openDeviceId: null,
+
+  init: async () => {
+    const { mode, config } = await loadConfig();
+    client = mode === "live" && config ? new HubitatClient(config) : new DemoClient();
+    set({
+      content: config?.content?.length ? config.content : client.mode === "demo" ? DEMO_CONTENT : [],
+      appLinks: config?.appLinks ?? [],
+      announcementPrefix: config?.announcementPrefix ?? "",
+      announcementRepeat: config?.announcementRepeat ?? 1,
+      announcementRepeatDelay: config?.announcementRepeatDelay ?? 4,
+      quickPhrases: config?.quickPhrases ?? [],
+    });
+
+    try {
+      const list = await client.listDevices();
+      // Rooms come from the hub in live mode (deriveHouse), or the static overlay in demo.
+      const house = deriveHouse(list, DEFAULT_HOUSE);
+      set({
+        devices: Object.fromEntries(list.map((d) => [d.id, d])),
+        house,
+        mode: client.mode,
+        currentRoom: initialRoom(house, get().allowedRooms),
+        ready: true,
+      });
+    } catch (e) {
+      set({
+        mode: client.mode,
+        status: "offline",
+        currentRoom: initialRoom(get().house, get().allowedRooms),
+        ready: true,
+        error: e instanceof Error ? e.message : "Failed to reach the hub",
+      });
+    }
+
+    client.subscribe(
+      (e: DeviceEvent) => {
+        const devices = get().devices;
+        const d = devices[e.deviceId];
+        if (!d) return;
+        if (shouldIgnoreEvent(e.deviceId, e.name, e.value)) return; // drop stale command echoes
+        set({
+          devices: {
+            ...devices,
+            [e.deviceId]: { ...d, attributes: { ...d.attributes, [e.name]: e.value } },
+          },
+        });
+      },
+      (status: ConnectionStatus) => set({ status }),
+    );
+
+    // Periodic resync also picks up newly integrated Hubitat devices automatically.
+    if (config?.pollIntervalMs && client.mode === "live") {
+      setInterval(async () => {
+        try {
+          const list = await client!.listDevices();
+          // Don't let a full resync clobber values with an in-flight command still pending
+          // confirmation — keep the optimistic value for any attribute we're still suppressing.
+          const prev = get().devices;
+          const devices = Object.fromEntries(
+            list.map((d) => {
+              const old = prev[d.id];
+              if (!old) return [d.id, d];
+              const attributes = { ...d.attributes };
+              for (const attr of Object.keys(old.attributes)) {
+                if (isPending(d.id, attr)) attributes[attr] = old.attributes[attr];
+              }
+              return [d.id, { ...d, attributes }];
+            }),
+          );
+          set({ devices, house: deriveHouse(list, DEFAULT_HOUSE) });
+        } catch {
+          /* keep last known state */
+        }
+      }, config.pollIntervalMs);
+    }
+  },
+
+  setRoom: (roomId) => {
+    const { allowedRooms } = get();
+    if (allowedRooms.length && !allowedRooms.includes(roomId)) return;
+    set({ currentRoom: roomId });
+  },
+
+  setDefaultRoom: (roomId) => {
+    localStorage.setItem(ROOM_KEY, roomId);
+    set({ currentRoom: roomId });
+  },
+
+  openDevice: (deviceId) => set({ openDeviceId: deviceId }),
+
+  sendCommand: (deviceId, command, arg) => {
+    // Optimistic update so the UI responds instantly; events reconcile the truth.
+    const devices = get().devices;
+    const d = devices[deviceId];
+    if (d) {
+      const optimistic = { ...d.attributes };
+      const touched: string[] = [];
+      const apply = (attr: string, value: string | number) => {
+        optimistic[attr] = value;
+        touched.push(attr);
+      };
+      if (command === "on") apply("switch", "on");
+      else if (command === "off") apply("switch", "off");
+      else if (command === "setLevel") {
+        apply("level", Number(arg));
+        apply("switch", Number(arg) > 0 ? "on" : "off");
+      } else if (command === "setSpeed") {
+        apply("speed", String(arg));
+        apply("switch", String(arg) === "off" ? "off" : "on");
+      } else if (command === "setVolume") apply("volume", Number(arg));
+      else if (command === "setHeatingSetpoint") apply("heatingSetpoint", Number(arg));
+      else if (command === "setCoolingSetpoint") apply("coolingSetpoint", Number(arg));
+      else if (command === "setThermostatMode") apply("thermostatMode", String(arg));
+      else if (command === "setInputSource") apply("mediaInputSource", String(arg));
+      else if (command === "play") apply("status", "playing");
+      else if (command === "pause") apply("status", "paused");
+      else if (command === "shuffleOn") apply("currentShuffleMode", "on");
+      else if (command === "shuffleOff") apply("currentShuffleMode", "off");
+      else if (command === "repeatAll") {
+        apply("currentRepeatAllMode", "on");
+        apply("currentRepeatOneMode", "off");
+      } else if (command === "repeatOne") {
+        apply("currentRepeatOneMode", "on");
+        apply("currentRepeatAllMode", "off");
+      } else if (command === "repeatNone") {
+        apply("currentRepeatAllMode", "off");
+        apply("currentRepeatOneMode", "off");
+      }
+      for (const attr of touched) suppressAttr(deviceId, attr, optimistic[attr]);
+      set({ devices: { ...devices, [deviceId]: { ...d, attributes: optimistic } } });
+    }
+    // Group-playback commands must hit the group coordinator, not a follower speaker.
+    const target = groupCommandTarget(get().devices, deviceId, command);
+    client?.sendCommand(target, command, arg).catch((e) => {
+      set({ error: e instanceof Error ? e.message : "Command failed" });
+    });
+  },
+}));
