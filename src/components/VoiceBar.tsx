@@ -4,11 +4,7 @@ import { Icon } from "../lib/icons";
 
 const DEFAULT_QUICK_PHRASES = [
   "Dinner is ready",
-  "I am ready to go",
-  "It is time to wake up",
-  "I am going to bed",
-  "Can you come upstairs",
-  "Can you come downstairs",
+  "I'm ready to go",
 ];
 
 // Broadcasts a spoken announcement to all TTS-capable devices.
@@ -18,12 +14,11 @@ export function VoiceBar() {
   const prefix = useStore((s) => s.announcementPrefix);
   const repeat = useStore((s) => s.announcementRepeat);
   const repeatDelay = useStore((s) => s.announcementRepeatDelay);
-  const configPhrases = useStore((s) => s.quickPhrases);
   const [text, setText] = useState("");
 
-  // Prefer a Hubitat Hub Variable exposed as a "Variable Connector" device labeled
-  // "Announcements": read its comma-separated `variable` attribute so editing the variable
-  // in Hubitat updates these buttons live. Fall back to config quickPhrases, then defaults.
+  // Quick-phrase buttons come from a Hubitat Hub Variable exposed as a "Variable Connector"
+  // device labeled "Announcements": read its comma-separated `variable` attribute so editing
+  // the variable in Hubitat updates these buttons live. Fall back to built-in defaults.
   const hubPhrases = (() => {
     const varDevice = Object.values(devices).find(
       (d) => d.attributes.variable != null && (d.label ?? "").toLowerCase().includes("announcement"),
@@ -34,7 +29,7 @@ export function VoiceBar() {
       .map((s) => s.trim())
       .filter(Boolean);
   })();
-  const quickPhrases = hubPhrases.length ? hubPhrases : configPhrases.length ? configPhrases : DEFAULT_QUICK_PHRASES;
+  const quickPhrases = hubPhrases.length ? hubPhrases : DEFAULT_QUICK_PHRASES;
 
   const speakers = Object.values(devices).filter(
     (d) =>

@@ -8,14 +8,6 @@
   "announcementPrefix": "Hello",
   "announcementRepeat": 1,
   "announcementRepeatDelay": 4,
-  "quickPhrases": [
-    "Dinner is ready",
-    "I am ready to go",
-    "It is time to wake up",
-    "I am going to bed",
-    "Can you come upstairs",
-    "Can you come downstairs"
-  ],
   "appLinks": [
     { "match": "Sonos", "label": "Open in Sonos", "url": "sonos://" },
     { "match": "Ecobee", "label": "Open in Ecobee", "url": "ecobee://" },

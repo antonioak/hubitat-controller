@@ -43,8 +43,6 @@ interface AppState {
   announcementRepeat: number;
   /** Seconds to wait between announcement repeats. */
   announcementRepeatDelay: number;
-  /** Quick-phrase buttons shown in the voice bar. */
-  quickPhrases: string[];
   currentRoom: string;
   /** Room IDs the user is allowed to see. Empty = unrestricted. Set via ?rooms= URL param. */
   allowedRooms: string[];
@@ -109,7 +107,6 @@ export const useStore = create<AppState>((set, get) => ({
   announcementPrefix: "",
   announcementRepeat: 1,
   announcementRepeatDelay: 4,
-  quickPhrases: [],
   currentRoom: "",
   allowedRooms: parseAllowedRooms(),
   openDeviceId: null,
@@ -159,7 +156,6 @@ export const useStore = create<AppState>((set, get) => ({
       announcementPrefix: config?.announcementPrefix ?? "",
       announcementRepeat: config?.announcementRepeat ?? 1,
       announcementRepeatDelay: config?.announcementRepeatDelay ?? 4,
-      quickPhrases: config?.quickPhrases ?? [],
     });
 
     try {
