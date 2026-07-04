@@ -126,30 +126,140 @@ function Stepper({ label, value, onStep }: { label: string; value: number; onSte
 
 const titleCase = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
-function GroupedWith({ device, allDevices }: { device: Device; allDevices: Record<string, Device> }) {
+function isSonosDevice(device: Device): boolean {
+  const t = device.type?.toLowerCase() ?? "";
+  return t.includes("sonos") && !t.includes("group") && !t.includes("favorite");
+}
+
+function SpeakersPanel({
+  device,
+  allDevices,
+  send,
+  sendTo,
+}: {
+  device: Device;
+  allDevices: Record<string, Device>;
+  send: (c: string, a?: string | number) => void;
+  sendTo: (deviceId: string, c: string, a?: string | number) => void;
+}) {
   const groupId = device.attributes.groupId;
-  if (!groupId || device.attributes.isGrouped !== "on") return null;
-  const peers = Object.values(allDevices).filter(
-    (d) => d.id !== device.id && d.attributes.groupId === groupId,
+  const isGrouped = device.attributes.isGrouped === "on";
+
+  // Find the coordinator for this group (may be this device or a peer)
+  const coordinator = isGrouped && groupId
+    ? Object.values(allDevices).find(
+        (d) => d.attributes.groupId === groupId && d.attributes.isGroupCoordinator === "on",
+      ) ?? device
+    : device;
+
+  const inGroup = isGrouped && groupId
+    ? Object.values(allDevices).filter(
+        (d) => isSonosDevice(d) && d.attributes.groupId === groupId,
+      )
+    : [device];
+
+  const available = Object.values(allDevices).filter(
+    (d) => isSonosDevice(d) && d.id !== device.id && !(isGrouped && groupId && d.attributes.groupId === groupId),
   );
-  if (peers.length === 0) return null;
-  const isCoord = device.attributes.isGroupCoordinator === "on";
+
   return (
     <>
-      <label className="ctl-label">{isCoord ? "Playing in" : "Playing with"}</label>
+      <label className="ctl-label">In this group</label>
+      <div className="speakers-list">
+        {inGroup.map((d) => (
+          <div key={d.id} className="speaker-row">
+            <Icon name="device-speaker" size={16} className="speaker-row-icon" />
+            <div className="speaker-row-info">
+              <span className="speaker-row-name">{d.room ?? d.label}</span>
+              {d.attributes.isGroupCoordinator === "on" && (
+                <span className="speaker-row-badge">coordinator</span>
+              )}
+            </div>
+            {d.id !== device.id && (
+              <button className="speaker-action remove" onClick={() => sendTo(d.id, "leaveGroup")}>
+                Remove
+              </button>
+            )}
+            {d.id === device.id && isGrouped && (
+              <button className="speaker-action remove" onClick={() => send("leaveGroup")}>
+                Leave
+              </button>
+            )}
+          </div>
+        ))}
+      </div>
+      {available.length > 0 && (
+        <>
+          <label className="ctl-label">Add a speaker</label>
+          <div className="speakers-list">
+            {available.map((d) => {
+              const status = d.attributes.status === "playing" ? "Playing separately" : "Idle";
+              return (
+                <div key={d.id} className="speaker-row">
+                  <Icon name="device-speaker" size={16} className="speaker-row-icon" />
+                  <div className="speaker-row-info">
+                    <span className="speaker-row-name">{d.room ?? d.label}</span>
+                    <span className="speaker-row-sub">{status}</span>
+                  </div>
+                  <button
+                    className="speaker-action add"
+                    onClick={() => sendTo(d.id, "joinGroup", coordinator.id)}
+                  >
+                    Add
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </>
+      )}
+    </>
+  );
+}
+
+function GroupedWith({
+  device,
+  allDevices,
+  onManage,
+}: {
+  device: Device;
+  allDevices: Record<string, Device>;
+  onManage: () => void;
+}) {
+  if (!isSonosDevice(device)) return null;
+
+  const groupId = device.attributes.groupId;
+  const isGrouped = device.attributes.isGrouped === "on";
+
+  const peers = isGrouped && groupId
+    ? Object.values(allDevices).filter(
+        (d) => d.id !== device.id && d.attributes.groupId === groupId,
+      )
+    : [];
+
+  const totalCount = peers.length + 1;
+  const visiblePeers = peers.slice(0, 3);
+
+  return (
+    <>
+      <label className="ctl-label">{isGrouped ? "Playing on" : "Speakers"}</label>
       <div className="group-chips">
-        {peers.map((p) => (
+        {visiblePeers.map((p) => (
           <span key={p.id} className="group-chip">
             <Icon name={p.attributes.isGroupCoordinator === "on" ? "music" : "device-speaker"} size={13} />
             {p.room ?? p.label}
           </span>
         ))}
+        <button className="group-chip group-chip-manage" onClick={onManage}>
+          <Icon name="device-speaker" size={13} />
+          {isGrouped ? `Speakers (${totalCount})` : "Speakers"}
+        </button>
       </div>
     </>
   );
 }
 
-function Controls({ device, send }: { device: Device; send: (c: string, a?: string | number) => void }) {
+function Controls({ device, send, onManageSpeakers }: { device: Device; send: (c: string, a?: string | number) => void; onManageSpeakers: () => void }) {
   const content = useStore((s) => s.content);
   const allDevices = useStore((s) => s.devices);
   const kind = deviceKind(device);
@@ -232,7 +342,7 @@ function Controls({ device, send }: { device: Device; send: (c: string, a?: stri
         </div>
         {items.length > 0 && (
           <>
-            <label className="ctl-label">Playlists</label>
+            <label className="ctl-label">Favorites</label>
             <div className="fav-list">
               {items.map((c, i) => {
                 const current = c.play === "loadFavorite" ? currentFavorite : currentPlaylist;
@@ -260,7 +370,7 @@ function Controls({ device, send }: { device: Device; send: (c: string, a?: stri
             </div>
           </>
         )}
-        <GroupedWith device={device} allDevices={allDevices} />
+        <GroupedWith device={device} allDevices={allDevices} onManage={onManageSpeakers} />
         <label className="ctl-label">
           Volume
           <button className="inline-btn" aria-label={muted ? "Unmute" : "Mute"} onClick={() => send(muted ? "unmute" : "mute")}>
@@ -353,15 +463,25 @@ function PowerRow({ on, send }: { on: boolean; send: (c: string) => void }) {
 export function DeviceDetail() {
   const openId = useStore((s) => s.openDeviceId);
   const device = useStore((s) => (openId ? s.devices[openId] : undefined));
+  const allDevices = useStore((s) => s.devices);
   const house = useStore((s) => s.house);
   const close = useStore((s) => s.openDevice);
   const sendCommand = useStore((s) => s.sendCommand);
+  const [showSpeakers, setShowSpeakers] = useState(false);
+
+  // Reset speakers panel when opening a different device
+  useEffect(() => { setShowSpeakers(false); }, [openId]);
 
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && close(null);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        if (showSpeakers) setShowSpeakers(false);
+        else close(null);
+      }
+    };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [close]);
+  }, [close, showSpeakers]);
 
   // Cloud thermostats (Ecobee) only show what the hub last polled — changes made in the vendor
   // app don't appear until the hub's next poll. Force a fresh pull when the panel opens.
@@ -378,7 +498,7 @@ export function DeviceDetail() {
   const send = (c: string, arg?: string | number) => sendCommand(device.id, c, arg);
 
   return (
-    <div className="sheet-overlay" onClick={() => close(null)}>
+    <div className="sheet-overlay" onClick={() => { if (showSpeakers) setShowSpeakers(false); else close(null); }}>
       <div
         className="sheet"
         style={{ ["--tile-accent" as string]: v.accent }}
@@ -399,7 +519,9 @@ export function DeviceDetail() {
           </button>
         </div>
         <div className="sheet-body">
-          <Controls device={device} send={send} />
+          {showSpeakers
+            ? <SpeakersPanel device={device} allDevices={allDevices} send={send} sendTo={(id, c, a) => sendCommand(id, c, a)} />
+            : <Controls device={device} send={send} onManageSpeakers={() => setShowSpeakers(true)} />}
         </div>
       </div>
     </div>

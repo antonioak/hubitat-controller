@@ -791,6 +791,76 @@ button {
   font-size: 12px;
   white-space: nowrap;
 }
+.group-chip-manage {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: rgba(122, 162, 255, 0.25);
+}
+.group-chip-manage:hover {
+  background: rgba(122, 162, 255, 0.22);
+}
+/* speaker group management rows */
+.speakers-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.speaker-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+.speaker-row.in-group {
+  border-color: color-mix(in srgb, var(--tile-accent) 30%, transparent);
+  background: color-mix(in srgb, var(--tile-accent) 8%, transparent);
+}
+.speaker-row-icon {
+  color: var(--text-faint);
+  flex-shrink: 0;
+}
+.speaker-row-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.speaker-row-name {
+  font-size: 13px;
+}
+.speaker-row-sub {
+  font-size: 11px;
+  color: var(--text-faint);
+}
+.speaker-row-badge {
+  font-size: 10px;
+  color: var(--text-faint);
+  background: var(--surface-hover);
+  border-radius: 4px;
+  padding: 1px 5px;
+}
+.speaker-action {
+  font-size: 12px;
+  border-radius: 20px;
+  padding: 4px 12px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.speaker-action.add {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border: 1px solid rgba(122, 162, 255, 0.25);
+}
+.speaker-action.remove {
+  color: #f07878;
+  background: rgba(240, 120, 120, 0.12);
+  border: 1px solid rgba(240, 120, 120, 0.25);
+}
+
 .climate-now {
   display: flex;
   flex-direction: column;

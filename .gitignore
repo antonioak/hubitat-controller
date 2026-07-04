@@ -12,6 +12,10 @@ public/shc-config.json
 shc-config.json
 house.json
 
+# Backend runtime config (contains speaker IPs)
+backend/backend-config.json
+backend/dist
+
 # Personal planning doc (contains author name + home details) — keep out of the public repo
 Requirements.docx
 

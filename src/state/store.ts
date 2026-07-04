@@ -6,6 +6,8 @@ import { loadConfig } from "../api/config";
 import { DemoClient } from "../api/demo";
 import { DEMO_CONTENT } from "../data/demoContent";
 import { HubitatClient } from "../api/hubitat";
+import { BackendClient } from "../api/backend";
+import { HybridClient } from "../api/hybrid";
 import { groupCommandTarget } from "../lib/sonos";
 
 const ROOM_KEY = "shc.defaultRoom";
@@ -48,6 +50,8 @@ interface AppState {
   allowedRooms: string[];
   /** Device whose detail panel is open, or null. */
   openDeviceId: string | null;
+  /** Connection status of the optional mini-PC backend. Undefined when no backend is configured. */
+  backendStatus?: ConnectionStatus;
   error?: string;
   init: () => Promise<void>;
   setRoom: (roomId: string) => void;
@@ -109,10 +113,46 @@ export const useStore = create<AppState>((set, get) => ({
   currentRoom: "",
   allowedRooms: parseAllowedRooms(),
   openDeviceId: null,
+  backendStatus: undefined,
 
   init: async () => {
     const { mode, config } = await loadConfig();
-    client = mode === "live" && config ? new HubitatClient(config) : new DemoClient();
+    const hubitatClient = mode === "live" && config ? new HubitatClient(config) : new DemoClient();
+
+    // If a backend URL is configured, try to connect and use HybridClient
+    let backend: BackendClient | null = null;
+    if (config?.backendUrl) {
+      const b = new BackendClient(config.backendUrl);
+      const reachable = await b.ping();
+      if (reachable) {
+        backend = b;
+        console.log("[store] backend reachable at", config.backendUrl);
+      } else {
+        console.warn("[store] backend not reachable at", config.backendUrl, "— falling back to Hubitat only");
+      }
+    }
+
+    if (backend && hubitatClient instanceof HubitatClient) {
+      const hybrid = new HybridClient(hubitatClient, backend);
+      hybrid.onBackendStatus = (s) => set({ backendStatus: s });
+      client = hybrid;
+
+      // Fetch dynamic playlists from backend; fall back to config content if empty
+      backend.fetchContent().then((items) => {
+        if (items.length > 0) {
+          set({
+            content: items.map((item) => ({
+              play: item.play ?? "loadPlaylist",
+              number: item.id,
+              label: String(item.name),
+              icon: "music",
+            })),
+          });
+        }
+      }).catch(() => { /* keep config content on error */ });
+    } else {
+      client = hubitatClient;
+    }
     set({
       content: config?.content?.length ? config.content : client.mode === "demo" ? DEMO_CONTENT : [],
       appLinks: config?.appLinks ?? [],
@@ -160,20 +200,31 @@ export const useStore = create<AppState>((set, get) => ({
     );
 
     // Periodic resync also picks up newly integrated Hubitat devices automatically.
+    // Attributes the backend owns for Sonos devices — Hubitat doesn't know about
+    // ad-hoc groups and reports stale values for these.
+    const BACKEND_SONOS_ATTRS = new Set(["status", "trackDescription", "currentArtistName", "albumArtURI"]);
+
     if (config?.pollIntervalMs && client.mode === "live") {
       setInterval(async () => {
         try {
           const list = await client!.listDevices();
           // Don't let a full resync clobber values with an in-flight command still pending
           // confirmation — keep the optimistic value for any attribute we're still suppressing.
+          // Also preserve backend-owned Sonos attributes when the backend is connected.
           const prev = get().devices;
+          const backendLive = get().backendStatus === "live";
           const devices = Object.fromEntries(
             list.map((d) => {
               const old = prev[d.id];
               if (!old) return [d.id, d];
               const attributes = { ...d.attributes };
               for (const attr of Object.keys(old.attributes)) {
-                if (isPending(d.id, attr)) attributes[attr] = old.attributes[attr];
+                if (isPending(d.id, attr)) { attributes[attr] = old.attributes[attr]; continue; }
+                // When backend is connected, keep its authoritative values for Sonos playback state
+                const isSonos = (d.type?.toLowerCase() ?? "").includes("sonos");
+                if (backendLive && isSonos && BACKEND_SONOS_ATTRS.has(attr)) {
+                  attributes[attr] = old.attributes[attr];
+                }
               }
               return [d.id, { ...d, attributes }];
             }),

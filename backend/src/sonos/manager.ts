@@ -1,0 +1,423 @@
+import { SonosManager, SonosDevice, ServiceEvents } from "@svrooij/sonos";
+import type { BackendConfig, SpeakerOverride } from "../config";
+import type { BackendEvent } from "../ws/broadcaster";
+
+interface SpeakerEntry {
+  device: SonosDevice;
+  hubitatDeviceId: string;
+  name: string;
+}
+
+interface GroupInfo {
+  coordinatorHubitatId: string;
+  memberHubitatIds: string[];
+}
+
+// Try to extract a bare room name from a Hubitat label.
+// Handles patterns like "Sonos Advanced - Kitchen", "Kitchen Sonos", "Media Room Sonos".
+// Falls back to the full label so the caller can still attempt substring matching.
+// Map a Sonos AVTransport state to a dashboard status. TRANSITIONING (emitted briefly
+// while changing tracks, e.g. on Next) is treated as playing so followers don't flash
+// "stopped" for ~1s during the transition.
+function mapTransportState(state: string): string {
+  if (state === "PLAYING" || state === "TRANSITIONING") return "playing";
+  if (state === "PAUSED_PLAYBACK") return "paused";
+  return "stopped";
+}
+
+function extractSpeakerName(hubitatLabel: string): string {
+  return hubitatLabel
+    .replace(/^Sonos\s+Advanced\s+-\s+/i, "")
+    .replace(/\s+Sonos$/i, "")
+    .trim();
+}
+
+export class SonosDeviceManager {
+  private manager: SonosManager;
+  // hubitatDeviceId -> entry
+  private speakers = new Map<string, SpeakerEntry>();
+  // Sonos name -> hubitatDeviceId (for fast lookup in event handlers)
+  private nameToId = new Map<string, string>();
+  // groupId -> group info (coordinator + all members)
+  private groups = new Map<string, GroupInfo>();
+  // hubitatId -> last known status (to propagate to new group members)
+  private lastStatus = new Map<string, string>();
+  // hubitatId -> last known track metadata
+  private lastMeta = new Map<string, { trackDescription?: string; currentArtistName?: string; albumArtURI?: string }>();
+  private emit: (event: BackendEvent) => void;
+  private overrides: SpeakerOverride[];
+
+  constructor(config: BackendConfig, emit: (event: BackendEvent) => void) {
+    this.manager = new SonosManager();
+    this.overrides = config.sonos.speakers;
+    this.emit = emit;
+  }
+
+  async initialize(): Promise<void> {
+    // Initialize from manually configured IPs first — reliable on Windows where multicast can fail.
+    for (const speaker of this.overrides) {
+      try {
+        await this.manager.InitializeFromDevice(speaker.ip);
+        console.log(`[sonos] connected to ${speaker.name} at ${speaker.ip}`);
+      } catch (err) {
+        console.warn(`[sonos] could not reach ${speaker.name} at ${speaker.ip}:`, err);
+      }
+    }
+
+    // Additionally run UPnP discovery to catch any speakers not in the manual list.
+    if (this.overrides.length === 0) {
+      console.log("[sonos] no manual speakers configured — running UPnP discovery…");
+      try {
+        await this.manager.InitializeWithDiscovery(15);
+      } catch (err) {
+        console.error("[sonos] discovery failed:", err);
+      }
+    }
+
+    console.log(`[sonos] ready with ${this.manager.Devices.length} speaker(s):`, this.manager.Devices.map((d) => d.Name));
+  }
+
+  /** Called when a dashboard client connects and sends its Sonos device list. */
+  registerHubitatDevices(hubitatDevices: { id: string; label: string }[]): void {
+    for (const hubDev of hubitatDevices) {
+      // Check for a manual override that matches this Hubitat device
+      const override = this.overrides.find((o) =>
+        o.hubitatDeviceId === hubDev.id ||
+        (o.hubitatLabel && o.hubitatLabel.toLowerCase() === hubDev.label.toLowerCase()),
+      );
+
+      const speakerName = override?.name ?? extractSpeakerName(hubDev.label);
+
+      // Find the matching discovered Sonos device by IP (if override) or by name
+      const sonosDevice = override?.ip
+        ? this.manager.Devices.find((d) => d.Host === override.ip)
+        : this.manager.Devices.find((d) => d.Name.toLowerCase() === speakerName.toLowerCase());
+
+      if (!sonosDevice) {
+        console.warn(`[sonos] no match for Hubitat device "${hubDev.label}" (looking for "${speakerName}")`);
+        continue;
+      }
+
+      if (!this.speakers.has(hubDev.id)) {
+        console.log(`[sonos] mapped "${sonosDevice.Name}" → Hubitat id ${hubDev.id}`);
+        const entry: SpeakerEntry = { device: sonosDevice, hubitatDeviceId: hubDev.id, name: sonosDevice.Name };
+        this.speakers.set(hubDev.id, entry);
+        this.nameToId.set(sonosDevice.Name.toLowerCase(), hubDev.id);
+        this.subscribeToDevice(sonosDevice, hubDev.id);
+        this.pollInitialState(sonosDevice, hubDev.id);
+      }
+    }
+
+    // Poll group topology once — after ALL speakers are in nameToId — so every
+    // member can be resolved. Individual pollInitialState calls race against
+    // incomplete nameToId maps and cannot be relied upon for this.
+    this.pollGroupTopology();
+    // Reconcile after a short delay in case the topology poll or AVTransport polls
+    // haven't all settled yet.
+    setTimeout(() => this.reconcileGroupStatus(), 3000);
+  }
+
+  private reconcileGroupStatus(): void {
+    console.log(`[sonos] reconcile: ${this.groups.size} group(s)`);
+    for (const group of this.groups.values()) {
+      if (group.memberHubitatIds.length < 2) continue;
+      const coordStatus = this.lastStatus.get(group.coordinatorHubitatId);
+      const coordMeta = this.lastMeta.get(group.coordinatorHubitatId);
+      if (!coordStatus) continue;
+      for (const memberId of group.memberHubitatIds) {
+        if (memberId === group.coordinatorHubitatId) continue;
+        if (this.lastStatus.get(memberId) !== coordStatus) {
+          this.lastStatus.set(memberId, coordStatus);
+          this.emit({ source: "DEVICE", deviceId: memberId, name: "status", value: coordStatus });
+        }
+        if (coordMeta) this.emitMetaToDevice(memberId, coordMeta);
+      }
+    }
+  }
+
+  /**
+   * If this device is a follower in a multi-speaker group, return its coordinator's
+   * Hubitat id. A follower's own AVTransport reports STOPPED (its local queue is empty),
+   * so we must ignore its self-reported playback state and metadata — the coordinator
+   * is the sole source of truth for a grouped speaker.
+   */
+  private coordinatorIfFollower(hubitatId: string): string | undefined {
+    for (const group of this.groups.values()) {
+      if (
+        group.memberHubitatIds.length > 1 &&
+        group.coordinatorHubitatId !== hubitatId &&
+        group.memberHubitatIds.includes(hubitatId)
+      ) {
+        return group.coordinatorHubitatId;
+      }
+    }
+    return undefined;
+  }
+
+  private subscribeToDevice(device: SonosDevice, hubitatId: string): void {
+    // Playback state + track metadata
+    device.AVTransportService.Events.on(ServiceEvents.ServiceEvent, (data) => {
+      // Ignore a follower's own transport/metadata — the coordinator drives its state.
+      if (this.coordinatorIfFollower(hubitatId)) return;
+      if (data.TransportState !== undefined) {
+        this.emitStatus(hubitatId, mapTransportState(String(data.TransportState)));
+      }
+      if (data.CurrentTrackMetaData && typeof data.CurrentTrackMetaData === "object") {
+        const meta = data.CurrentTrackMetaData as { Title?: string; Artist?: string; AlbumArtUri?: string };
+        const stored: { trackDescription?: string; currentArtistName?: string; albumArtURI?: string } = {};
+        if (meta.Title) { stored.trackDescription = meta.Title; this.emit({ source: "DEVICE", deviceId: hubitatId, name: "trackDescription", value: meta.Title }); }
+        if (meta.Artist) { stored.currentArtistName = meta.Artist; this.emit({ source: "DEVICE", deviceId: hubitatId, name: "currentArtistName", value: meta.Artist }); }
+        if (meta.AlbumArtUri) { stored.albumArtURI = String(meta.AlbumArtUri); this.emit({ source: "DEVICE", deviceId: hubitatId, name: "albumArtURI", value: String(meta.AlbumArtUri) }); }
+        if (Object.keys(stored).length > 0) {
+          this.lastMeta.set(hubitatId, { ...this.lastMeta.get(hubitatId), ...stored });
+          this.propagateMetaToFollowers(hubitatId, stored);
+        }
+      }
+    });
+
+    // Volume + mute
+    device.RenderingControlService.Events.on(ServiceEvents.ServiceEvent, (data) => {
+      if (data.Volume) {
+        const masterVol = Array.isArray(data.Volume)
+          ? data.Volume.find((v: { channel: string; val: number }) => v.channel === "Master")?.val
+          : undefined;
+        if (masterVol !== undefined) {
+          this.emit({ source: "DEVICE", deviceId: hubitatId, name: "volume", value: masterVol });
+        }
+      }
+      if (data.Mute) {
+        const masterMute = Array.isArray(data.Mute)
+          ? data.Mute.find((m: { channel: string; val: boolean }) => m.channel === "Master")?.val
+          : undefined;
+        if (masterMute !== undefined) {
+          this.emit({ source: "DEVICE", deviceId: hubitatId, name: "mute", value: masterMute ? "muted" : "unmuted" });
+        }
+      }
+    });
+
+    // Group membership (ZoneGroupTopology)
+    device.ZoneGroupTopologyService.Events.on(ServiceEvents.ServiceEvent, (data) => {
+      if (!data.ZoneGroupState) return;
+      this.updateGroupState(data.ZoneGroupState as string);
+    });
+
+    console.log(`[sonos] subscribed to events for "${device.Name}" (Hubitat id ${hubitatId})`);
+  }
+
+  private async pollInitialState(device: SonosDevice, hubitatId: string): Promise<void> {
+    try {
+      const [info, posInfo] = await Promise.all([
+        device.AVTransportService.GetTransportInfo({ InstanceID: 0 }),
+        device.AVTransportService.GetPositionInfo({ InstanceID: 0 }),
+      ]);
+
+      this.emitStatus(hubitatId, mapTransportState(String(info.CurrentTransportState ?? "")));
+
+      const meta = posInfo.TrackMetaData;
+      if (meta && typeof meta === "object") {
+        const m = meta as { Title?: string; Artist?: string; AlbumArtUri?: string };
+        const stored: { trackDescription?: string; currentArtistName?: string; albumArtURI?: string } = {};
+        if (m.Title) stored.trackDescription = m.Title;
+        if (m.Artist) stored.currentArtistName = m.Artist;
+        if (m.AlbumArtUri) stored.albumArtURI = String(m.AlbumArtUri);
+        if (Object.keys(stored).length > 0) this.emitMetaToDevice(hubitatId, stored);
+      }
+    } catch {
+      // Non-fatal — events will populate state as soon as playback changes
+    }
+  }
+
+  /**
+   * Re-poll group topology after a group membership command. ZoneGroupTopology UPnP
+   * events don't reliably reach the backend, so we can't rely on them to detect
+   * join/leave — we poll a couple of times to let the Sonos side settle.
+   */
+  scheduleTopologyRefresh(): void {
+    setTimeout(() => this.pollGroupTopology(), 1500);
+    setTimeout(() => this.pollGroupTopology(), 4000);
+  }
+
+  /** Poll zone group topology once, after all speakers are registered in nameToId. */
+  private async pollGroupTopology(): Promise<void> {
+    const anyDevice = this.getAnyDevice();
+    if (!anyDevice) return;
+    try {
+      const zoneInfo = await anyDevice.ZoneGroupTopologyService.GetZoneGroupState();
+      if (zoneInfo?.ZoneGroupState) {
+        this.updateGroupState(zoneInfo.ZoneGroupState as string);
+        console.log(`[sonos] group topology polled: ${this.groups.size} group(s)`);
+      }
+    } catch (err) {
+      console.warn("[sonos] pollGroupTopology failed:", err);
+    }
+  }
+
+  private propagateMetaToFollowers(coordinatorId: string, meta: { trackDescription?: string; currentArtistName?: string; albumArtURI?: string }): void {
+    for (const group of this.groups.values()) {
+      if (group.coordinatorHubitatId === coordinatorId && group.memberHubitatIds.length > 1) {
+        for (const memberId of group.memberHubitatIds) {
+          if (memberId !== coordinatorId) {
+            this.emitMetaToDevice(memberId, meta);
+          }
+        }
+      }
+    }
+  }
+
+  private emitMetaToDevice(hubitatId: string, meta: { trackDescription?: string; currentArtistName?: string; albumArtURI?: string }): void {
+    this.lastMeta.set(hubitatId, { ...this.lastMeta.get(hubitatId), ...meta });
+    if (meta.trackDescription) this.emit({ source: "DEVICE", deviceId: hubitatId, name: "trackDescription", value: meta.trackDescription });
+    if (meta.currentArtistName) this.emit({ source: "DEVICE", deviceId: hubitatId, name: "currentArtistName", value: meta.currentArtistName });
+    if (meta.albumArtURI) this.emit({ source: "DEVICE", deviceId: hubitatId, name: "albumArtURI", value: meta.albumArtURI });
+  }
+
+  private emitStatus(hubitatId: string, status: string): void {
+    this.lastStatus.set(hubitatId, status);
+    this.emit({ source: "DEVICE", deviceId: hubitatId, name: "status", value: status });
+
+    // If this device is the coordinator of a group, propagate status to all followers.
+    for (const group of this.groups.values()) {
+      if (group.coordinatorHubitatId === hubitatId && group.memberHubitatIds.length > 1) {
+        for (const memberId of group.memberHubitatIds) {
+          if (memberId !== hubitatId) {
+            this.lastStatus.set(memberId, status);
+            this.emit({ source: "DEVICE", deviceId: memberId, name: "status", value: status });
+          }
+        }
+      }
+    }
+  }
+
+  /** Poll the coordinator's current track and push it to all followers. Used when a
+   * speaker joins a group and the coordinator won't emit a fresh event on its own. */
+  private async refreshCoordinatorTrack(coordinatorHubitatId: string, memberHubitatIds: string[]): Promise<void> {
+    const device = this.speakers.get(coordinatorHubitatId)?.device;
+    if (!device) return;
+    try {
+      const posInfo = await device.AVTransportService.GetPositionInfo({ InstanceID: 0 });
+      const meta = posInfo.TrackMetaData;
+      if (!meta || typeof meta !== "object") return;
+      const m = meta as { Title?: string; Artist?: string; AlbumArtUri?: string };
+      const stored: { trackDescription?: string; currentArtistName?: string; albumArtURI?: string } = {};
+      if (m.Title) stored.trackDescription = m.Title;
+      if (m.Artist) stored.currentArtistName = m.Artist;
+      if (m.AlbumArtUri) stored.albumArtURI = String(m.AlbumArtUri);
+      if (Object.keys(stored).length === 0) return;
+      this.emitMetaToDevice(coordinatorHubitatId, stored);
+      for (const memberId of memberHubitatIds) {
+        if (memberId !== coordinatorHubitatId) this.emitMetaToDevice(memberId, stored);
+      }
+    } catch {
+      // Non-fatal — cached metadata was already propagated by the caller.
+    }
+  }
+
+  private updateGroupState(zoneGroupStateXml: string): void {
+    // The UPnP library returns the XML with HTML entities encoded; decode before parsing.
+    const xml = zoneGroupStateXml
+      .replace(/&lt;/g, "<").replace(/&gt;/g, ">")
+      .replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, "&");
+    // Parse the ZoneGroupState XML to extract group membership and coordinator info.
+    // Each ZoneGroup has an ID and a Coordinator attribute (RINCON ID of coordinator).
+    // ZoneGroupMember elements have UUID and ZoneName attributes.
+    const groupMatches = [...xml.matchAll(/<ZoneGroup\s+[^>]*Coordinator="([^"]+)"[^>]*ID="([^"]+)"[^>]*>([\s\S]*?)<\/ZoneGroup>/g)];
+
+    // Track who was a follower before this update so we can re-poll anyone who leaves a group.
+    const oldFollowers = new Set<string>();
+    for (const group of this.groups.values()) {
+      if (group.memberHubitatIds.length > 1) {
+        for (const id of group.memberHubitatIds) {
+          if (id !== group.coordinatorHubitatId) oldFollowers.add(id);
+        }
+      }
+    }
+
+    // Rebuild the group map fresh each time so dissolved groups don't linger.
+    const newGroups = new Map<string, GroupInfo>();
+    const newFollowers = new Set<string>();
+
+    for (const [, coordinatorUuid, groupId, membersXml] of groupMatches) {
+      const memberMatches = [...membersXml.matchAll(/<ZoneGroupMember\s+[^>]*UUID="([^"]+)"[^>]*ZoneName="([^"]+)"/g)];
+
+      const memberCount = memberMatches.length;
+      const isGrouped = memberCount > 1;
+
+      let coordinatorHubitatId: string | undefined;
+      const memberHubitatIds: string[] = [];
+
+      for (const [, memberUuid, zoneName] of memberMatches) {
+        const hubitatId = this.nameToId.get(zoneName.toLowerCase());
+        if (!hubitatId) continue;
+        const isCoordinator = memberUuid === coordinatorUuid;
+        if (isCoordinator) coordinatorHubitatId = hubitatId;
+        memberHubitatIds.push(hubitatId);
+        this.emit({ source: "DEVICE", deviceId: hubitatId, name: "isGrouped", value: isGrouped ? "on" : "off" });
+        this.emit({ source: "DEVICE", deviceId: hubitatId, name: "isGroupCoordinator", value: isCoordinator ? "on" : "off" });
+        this.emit({ source: "DEVICE", deviceId: hubitatId, name: "groupId", value: groupId });
+      }
+
+      if (coordinatorHubitatId && memberHubitatIds.length > 0) {
+        // Detect newly added members so we can fetch fresh track info for them.
+        const prevMembers = new Set(this.groups.get(groupId)?.memberHubitatIds ?? []);
+        const hasNewMember = memberHubitatIds.some((id) => id !== coordinatorHubitatId && !prevMembers.has(id));
+
+        newGroups.set(groupId, { coordinatorHubitatId, memberHubitatIds });
+        if (isGrouped) {
+          for (const id of memberHubitatIds) {
+            if (id !== coordinatorHubitatId) newFollowers.add(id);
+          }
+        }
+
+        // Propagate the coordinator's last known status and track metadata to all followers.
+        // Followers don't emit their own AVTransport events, so without this they stay stale.
+        if (isGrouped) {
+          const coordStatus = this.lastStatus.get(coordinatorHubitatId);
+          const coordMeta = this.lastMeta.get(coordinatorHubitatId);
+          for (const memberId of memberHubitatIds) {
+            if (memberId !== coordinatorHubitatId) {
+              if (coordStatus) {
+                this.lastStatus.set(memberId, coordStatus);
+                this.emit({ source: "DEVICE", deviceId: memberId, name: "status", value: coordStatus });
+              }
+              if (coordMeta) this.emitMetaToDevice(memberId, coordMeta);
+            }
+          }
+
+          // A speaker that just joined only gets the coordinator's cached metadata, which may
+          // be thin or stale (the coordinator emits no new event on join). Poll the coordinator's
+          // live track info once and push it to all followers so the new member shows the
+          // correct song immediately.
+          if (hasNewMember) this.refreshCoordinatorTrack(coordinatorHubitatId, memberHubitatIds);
+        }
+      }
+    }
+
+    this.groups = newGroups;
+
+    // Anyone who was a follower but no longer is has left the group and become standalone.
+    // Their propagated status/track is now stale — re-poll their real state from the speaker.
+    for (const departedId of oldFollowers) {
+      if (!newFollowers.has(departedId)) {
+        const device = this.speakers.get(departedId)?.device;
+        if (device) this.pollInitialState(device, departedId);
+      }
+    }
+  }
+
+  getDevice(hubitatId: string): SonosDevice | undefined {
+    return this.speakers.get(hubitatId)?.device;
+  }
+
+  getSonosName(hubitatId: string): string | undefined {
+    return this.speakers.get(hubitatId)?.name;
+  }
+
+  /** Return any ready device — used for household-wide queries like playlist enumeration. */
+  getAnyDevice(): SonosDevice | undefined {
+    return this.speakers.values().next().value?.device;
+  }
+
+  get deviceCount(): number {
+    return this.speakers.size;
+  }
+}

@@ -24,6 +24,7 @@ export function Topbar() {
   const devices = useStore((s) => s.devices);
   const currentRoom = useStore((s) => s.currentRoom);
   const status = useStore((s) => s.status);
+  const backendStatus = useStore((s) => s.backendStatus);
   const time = useClock();
 
   const roomName =
@@ -48,6 +49,12 @@ export function Topbar() {
           <span className={`dot ${status}`} />
           {STATUS_LABEL[status] ?? status}
         </span>
+        {backendStatus !== undefined && (
+          <span className="status" title="Mini-PC backend">
+            <span className={`dot ${backendStatus}`} />
+            {backendStatus === "live" ? "Backend" : backendStatus === "connecting" ? "Backend…" : "Backend offline"}
+          </span>
+        )}
       </div>
     </header>
   );

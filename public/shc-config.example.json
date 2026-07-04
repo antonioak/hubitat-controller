@@ -1,5 +1,6 @@
 {
   "appId": "REPLACE_WITH_MAKER_API_APP_ID",
+  "backendUrl": "",
   "token": "REPLACE_WITH_MAKER_API_ACCESS_TOKEN",
   "hubUrl": "",
   "pollIntervalMs": 30000,

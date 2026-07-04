@@ -27,6 +27,9 @@ export interface AppConfig {
   announcementRepeatDelay: number;
   /** Quick-phrase buttons shown in the voice bar. Falls back to built-in defaults if omitted. */
   quickPhrases: string[];
+  /** Optional URL of the mini-PC backend (e.g. "http://192.168.1.200:3001"). When set, the
+   *  dashboard connects to the backend for Sonos commands and real-time state. */
+  backendUrl?: string;
 }
 
 function parseAppLinks(raw: unknown): AppLink[] {
@@ -70,6 +73,7 @@ export async function loadConfig(): Promise<LoadedConfig> {
       announcementRepeat: raw.announcementRepeat ?? 1,
       announcementRepeatDelay: raw.announcementRepeatDelay ?? 4,
       quickPhrases: Array.isArray(raw.quickPhrases) ? raw.quickPhrases.filter((p): p is string => typeof p === "string") : [],
+      backendUrl: typeof raw.backendUrl === "string" ? raw.backendUrl.replace(/\/$/, "") : undefined,
     };
     return { mode: "live", config };
   } catch {

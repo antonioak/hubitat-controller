@@ -50,14 +50,16 @@ export function isActive(d: Device, kind = deviceKind(d)): boolean {
     case "contact":
       return d.attributes.contact === "open";
     case "audio":
-      return d.attributes.status === "playing" || !!d.attributes.trackDescription;
+      return d.attributes.status === "playing";
     case "climate": {
-      // "On" means the system is enabled (heat/cool/auto) OR the fan is running — not only
-      // while actively heating/cooling — so the tile colors/animates like the others.
-      const mode = String(d.attributes.thermostatMode ?? "off");
-      const fanMode = String(d.attributes.thermostatFanMode ?? "auto");
+      // "On" means the equipment is actually RUNNING — heating, cooling, or moving air —
+      // matching the thermostat's own equipment status. An enabled-but-idle system (e.g. an
+      // Ecobee set to Heat/Cool but not currently calling for anything) reads as off, so the
+      // tile isn't lit/pulsing when nothing is happening. Driven by thermostatOperatingState,
+      // NOT thermostatMode (the configured mode) or thermostatFanMode (the fan *setting*, which
+      // stays "on" during continuous circulation even while the fan is idle).
       const state = String(d.attributes.thermostatOperatingState ?? "");
-      return mode !== "off" || fanMode === "on" || state.includes("fan");
+      return state.includes("heat") || state.includes("cool") || state.includes("fan");
     }
     default:
       return d.attributes.switch === "on";
@@ -159,18 +161,23 @@ export function visualFor(d: Device): DeviceVisual {
       const temp = d.attributes.temperature;
       const mode = String(d.attributes.thermostatMode ?? "off");
       const state = String(d.attributes.thermostatOperatingState ?? "idle");
-      const fanMode = String(d.attributes.thermostatFanMode ?? "auto");
       // Show what it's actually doing: flame heating, snowflake cooling, the fan propeller when
       // just moving air, plain thermometer when on-but-idle or off. Colors follow suit.
+      // "Fanning" is driven by the operating state (real equipment), not thermostatFanMode —
+      // the fan *setting* stays "on" during continuous circulation even when the fan is idle.
       const heating = active && state.includes("heat");
       const cooling = active && state.includes("cool");
-      const fanning = active && !heating && !cooling && (state.includes("fan") || fanMode === "on");
+      const fanning = active && !heating && !cooling && state.includes("fan");
+      // Label reflects actual activity (operating state), not the configured mode: an Ecobee
+      // set to Heat/Cool but not calling for anything reads "Idle" here — matching the app's
+      // equipment status — rather than misleadingly showing "Heat".
+      const activity = heating ? "Heating" : cooling ? "Cooling" : fanning ? "Fan" : mode === "off" ? "Off" : "Idle";
       return {
         kind,
         icon: heating ? "flame" : cooling ? "snowflake" : fanning ? "propeller" : "temperature",
         accent: heating ? "#ff7a3d" : cooling ? "#5ab0ff" : fanning ? ACCENTS.fan : accent,
         active,
-        status: `${temp != null ? Math.round(Number(temp)) + "°" : "—"} · ${fanning ? "Fan" : titleCase(mode)}`,
+        status: `${temp != null ? Math.round(Number(temp)) + "°" : "—"} · ${activity}`,
       };
     }
     case "motion":
