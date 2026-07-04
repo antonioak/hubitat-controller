@@ -19,8 +19,22 @@ export function VoiceBar() {
   const repeat = useStore((s) => s.announcementRepeat);
   const repeatDelay = useStore((s) => s.announcementRepeatDelay);
   const configPhrases = useStore((s) => s.quickPhrases);
-  const quickPhrases = configPhrases.length ? configPhrases : DEFAULT_QUICK_PHRASES;
   const [text, setText] = useState("");
+
+  // Prefer a Hubitat Hub Variable exposed as a "Variable Connector" device labeled
+  // "Announcements": read its comma-separated `variable` attribute so editing the variable
+  // in Hubitat updates these buttons live. Fall back to config quickPhrases, then defaults.
+  const hubPhrases = (() => {
+    const varDevice = Object.values(devices).find(
+      (d) => d.attributes.variable != null && (d.label ?? "").toLowerCase().includes("announcement"),
+    );
+    if (!varDevice) return [];
+    return String(varDevice.attributes.variable)
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+  })();
+  const quickPhrases = hubPhrases.length ? hubPhrases : configPhrases.length ? configPhrases : DEFAULT_QUICK_PHRASES;
 
   const speakers = Object.values(devices).filter(
     (d) =>
