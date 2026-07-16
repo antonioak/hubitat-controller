@@ -6,7 +6,7 @@ import { loadConfig } from "../api/config";
 import { DemoClient } from "../api/demo";
 import { DEMO_CONTENT } from "../data/demoContent";
 import { HubitatClient } from "../api/hubitat";
-import { BackendClient } from "../api/backend";
+import { BackendClient, type QueueData } from "../api/backend";
 import { HybridClient } from "../api/hybrid";
 import { groupCommandTarget } from "../lib/sonos";
 
@@ -48,6 +48,8 @@ interface AppState {
   allowedRooms: string[];
   /** Device whose detail panel is open, or null. */
   openDeviceId: string | null;
+  /** Device whose fullscreen now-playing view is open (for audio devices), or null. */
+  fullscreenDeviceId: string | null;
   /** Connection status of the optional mini-PC backend. Undefined when no backend is configured. */
   backendStatus?: ConnectionStatus;
   error?: string;
@@ -55,10 +57,16 @@ interface AppState {
   setRoom: (roomId: string) => void;
   setDefaultRoom: (roomId: string) => void;
   openDevice: (deviceId: string | null) => void;
+  openFullscreen: (deviceId: string | null) => void;
+  /** Fetch a Sonos device's current play queue + current-track index. Empty unless the backend is connected. */
+  fetchQueue: (deviceId: string) => Promise<QueueData>;
   sendCommand: (deviceId: string, command: string, arg?: string | number) => void;
 }
 
 let client: HubClient | null = null;
+// Held separately from `client` so on-demand REST queries (e.g. the play queue) can reach the
+// backend directly — the HubClient contract only covers listDevices/sendCommand/subscribe.
+let backendClient: BackendClient | null = null;
 
 // After we send a command we optimistically set the attribute, then ignore inbound events for
 // that same attribute until the device CONFIRMS the value we chose (an echo equal to it) or a
@@ -110,6 +118,7 @@ export const useStore = create<AppState>((set, get) => ({
   currentRoom: "",
   allowedRooms: parseAllowedRooms(),
   openDeviceId: null,
+  fullscreenDeviceId: null,
   backendStatus: undefined,
 
   init: async () => {
@@ -123,6 +132,7 @@ export const useStore = create<AppState>((set, get) => ({
       const reachable = await b.ping();
       if (reachable) {
         backend = b;
+        backendClient = b;
         console.log("[store] backend reachable at", config.backendUrl);
       } else {
         console.warn("[store] backend not reachable at", config.backendUrl, "— falling back to Hubitat only");
@@ -198,7 +208,7 @@ export const useStore = create<AppState>((set, get) => ({
     // Periodic resync also picks up newly integrated Hubitat devices automatically.
     // Attributes the backend owns for Sonos devices — Hubitat doesn't know about
     // ad-hoc groups and reports stale values for these.
-    const BACKEND_SONOS_ATTRS = new Set(["status", "trackDescription", "currentArtistName", "albumArtURI"]);
+    const BACKEND_SONOS_ATTRS = new Set(["status", "trackDescription", "currentArtistName", "albumArtURI", "trackPosition", "trackDuration"]);
 
     if (config?.pollIntervalMs && client.mode === "live") {
       setInterval(async () => {
@@ -246,6 +256,11 @@ export const useStore = create<AppState>((set, get) => ({
 
   openDevice: (deviceId) => set({ openDeviceId: deviceId }),
 
+  openFullscreen: (deviceId) => set({ fullscreenDeviceId: deviceId }),
+
+  fetchQueue: (deviceId) =>
+    backendClient ? backendClient.fetchQueue(deviceId) : Promise.resolve({ items: [], currentIndex: 0 }),
+
   sendCommand: (deviceId, command, arg) => {
     // Optimistic update so the UI responds instantly; events reconcile the truth.
     const devices = get().devices;
@@ -271,7 +286,9 @@ export const useStore = create<AppState>((set, get) => ({
       else if (command === "setThermostatMode") apply("thermostatMode", String(arg));
       else if (command === "setInputSource") apply("mediaInputSource", String(arg));
       else if (command === "play") apply("status", "playing");
+      else if (command === "setTrack") apply("status", "playing");
       else if (command === "pause") apply("status", "paused");
+      else if (command === "restartTrack") apply("trackPosition", 0);
       else if (command === "shuffleOn") apply("currentShuffleMode", "on");
       else if (command === "shuffleOff") apply("currentShuffleMode", "off");
       else if (command === "repeatAll") {

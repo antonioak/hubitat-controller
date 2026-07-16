@@ -100,8 +100,53 @@ Re-run `npm run build:hub` and re-upload `dashboard.html`. The config file stays
 When you add devices in Hubitat (and to the Maker API app), they appear automatically — no
 rebuild needed.
 
-## Migrating to a mini PC (later)
+## Hosting the dashboard on the mini-PC backend (optional)
 
-The same `dashboard.html` works unchanged behind any static file server. Add Tailscale on that
-box for remote access. A backend can later proxy the Maker API (hiding the token), persist a
-house layout server-side, and register a Maker API POST URL for events.
+The same `dashboard.html` works unchanged behind any static file server, so the Phase 2 backend
+(`backend/`) can serve the dashboard itself — the dashboard and the backend then share one origin.
+This is **additive**: the Hubitat File Manager copy stays canonical, and nothing about the
+dashboard depends on the mini-PC being up. Keep the hub copy as your always-on fallback; the hub
+is a low-maintenance appliance, whereas the mini-PC will reboot for updates.
+
+The backend serves whatever is in `backend/public/` (`express.static`, with `dashboard.html` as
+the index), so `http://{mini_pc}:{port}/` returns the dashboard. When the directory is empty this
+is a no-op.
+
+> **The one gotcha:** `hubUrl` defaults to the *page origin*. Served from the hub that resolves to
+> the hub automatically; served from the mini-PC it would resolve to the mini-PC and every Hubitat
+> command would go to the wrong host. When hosting on the mini-PC you **must set `hubUrl`
+> explicitly** to the hub's address. The example config already pins it.
+
+1. **Stage the bundle** — from the repo root:
+
+   ```bash
+   npm run build:minipc
+   ```
+
+   This runs `build:hub` and copies `dist/dashboard.html` into `backend/public/`. Re-run it
+   whenever the dashboard changes.
+
+2. **Create the runtime config** — copy the mini-PC template and fill it in:
+
+   ```bash
+   cp backend/public/shc-config.example.json backend/public/shc-config.json
+   ```
+
+   ```jsonc
+   {
+     "appId": "27",
+     "token": "xxxxxxxx-…",
+     "hubUrl": "http://192.168.1.52",                 // pinned to the hub — required off-hub
+     "backendUrl": "http://192.168.1.200:3001",       // the mini-PC's own address
+     ...
+   }
+   ```
+
+   Both `backend/public/dashboard.html` and `backend/public/shc-config.json` are git-ignored (the
+   config carries the Maker API token).
+
+3. **Start the backend** and open `http://{mini_pc}:{port}/` (default port `3001`). The status
+   pill should read **Connected**.
+
+Add Tailscale on that box for remote access. A backend can later also proxy the Maker API (hiding
+the token) and persist a house layout server-side.

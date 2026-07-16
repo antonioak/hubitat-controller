@@ -2,7 +2,13 @@
 
 ## After every code change
 
-Always run `npm run build:hub` after making any code changes. This produces `dist/dashboard.html`, the single-file build that gets deployed to the Hubitat hub.
+**Always build after making changes — never leave the tree unbuilt.** Which build depends on what you touched:
+
+- **Frontend only** (`src/`, styles, dashboard UI): `npm run build:hub` — produces `dist/dashboard.html`, the single-file build deployed to the Hubitat hub.
+- **Backend only** (`backend/src/`): `npm run build:backend` — compiles `backend/dist/` **and** regenerates the mini-PC deploy bundle at `deploy/backend/` (see "Deployment"). Bundle regeneration is wired into the backend `build` script, so it always happens.
+- **Both** frontend and backend: `npm run build:deploy` — runs `build:minipc` (dashboard → `backend/public/`) then the backend build (which bundles). Use this whenever a change spans both, so the deploy bundle carries the fresh dashboard **and** server.
+
+Only `tsc --noEmit` / `npm run typecheck` for a quick check does **not** count as building — it emits nothing. If backend code changed, run a real build so `backend/dist/` and the bundle reflect it.
 
 ## Dev server
 
@@ -10,7 +16,10 @@ The dev server is configured in `.claude/launch.json` (name: "dev", port 5173). 
 
 ## Deployment
 
-Copy `dist/dashboard.html` to the Hubitat File Manager at `http://192.168.1.52/`. See `docs/DEPLOY.md` for full instructions.
+- **Hubitat hub (dashboard):** copy `dist/dashboard.html` to the Hubitat File Manager at `http://192.168.1.52/`.
+- **Mini-PC (backend + dashboard):** this repo is the build machine. `npm run build:backend` (or `build:deploy`) stages a turnkey bundle at `deploy/backend/` via `scripts/bundle-backend.mjs` — `dist/` + `public/` + `node_modules/` + `package.json` + `backend-config.json`. Copy that folder to the mini-PC and run `npm start` (no build/install on the target, as long as it is the same OS + CPU arch). `npm run bundle:zip` also emits `deploy/shc-backend-bundle.zip` for single-file transfer. `deploy/` is git-ignored (platform-specific `node_modules`; configs carry the Maker API token + speaker IPs).
+
+See `docs/DEPLOY.md` for full instructions.
 
 ## Key files
 

@@ -5,7 +5,7 @@
   "type": "commonjs",
   "scripts": {
     "dev": "ts-node-dev --respawn --transpile-only src/index.ts",
-    "build": "tsc",
+    "build": "tsc && node ../scripts/bundle-backend.mjs",
     "start": "node dist/index.js"
   },
   "dependencies": {

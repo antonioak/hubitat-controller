@@ -12,7 +12,7 @@ function isSonosPlayer(device: Device): boolean {
 // Content-loading commands (loadPlaylist, loadFavorite, speak, playText) stay on Hubitat
 // because the Sonos driver handles queue/favorites loading and TTS reliably.
 const BACKEND_COMMANDS = new Set([
-  "play", "pause", "stop", "nextTrack", "previousTrack",
+  "play", "pause", "stop", "nextTrack", "previousTrack", "restartTrack", "setTrack",
   "setVolume", "mute", "unmute",
   "shuffleOn", "shuffleOff", "repeatAll", "repeatOne", "repeatNone",
   "joinGroup", "leaveGroup",
@@ -52,7 +52,7 @@ export class HybridClient implements HubClient {
     // Drop Hubitat playback-state events for Sonos devices when the backend is connected:
     // Hubitat's driver doesn't know about ad-hoc groups formed via the local Sonos API and
     // would report followers as "stopped", overwriting the backend's correct status.
-    const BACKEND_OWNED_ATTRS = new Set(["status", "trackDescription", "currentArtistName", "albumArtURI"]);
+    const BACKEND_OWNED_ATTRS = new Set(["status", "trackDescription", "currentArtistName", "albumArtURI", "trackPosition", "trackDuration"]);
     const filteredEvent = (e: DeviceEvent) => {
       if (sonosIds.has(e.deviceId) && this.backend.connected && BACKEND_OWNED_ATTRS.has(e.name)) return;
       onEvent(e);

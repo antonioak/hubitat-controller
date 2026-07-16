@@ -6,6 +6,7 @@ import { SceneChips } from "./components/SceneChips";
 import { DeviceGrid } from "./components/DeviceGrid";
 import { VoiceBar } from "./components/VoiceBar";
 import { DeviceDetail } from "./components/DeviceDetail";
+import { NowPlayingFullscreen } from "./components/NowPlayingFullscreen";
 
 export function App() {
   const ready = useStore((s) => s.ready);
@@ -28,6 +29,7 @@ export function App() {
         <DeviceGrid />
         <VoiceBar />
       </main>
+      <NowPlayingFullscreen />
       <DeviceDetail />
     </div>
   );

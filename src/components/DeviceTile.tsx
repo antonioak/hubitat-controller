@@ -6,10 +6,16 @@ import { Icon } from "../lib/icons";
 import { AlbumArt } from "./AlbumArt";
 import type { Device } from "../model/types";
 
+function isAudioDevice(device: Device): boolean {
+  const t = device.type?.toLowerCase() ?? "";
+  return t.includes("sonos") && !t.includes("group") && !t.includes("favorite");
+}
+
 export function DeviceTile({ device }: { device: Device }) {
   const house = useStore((s) => s.house);
   const sendCommand = useStore((s) => s.sendCommand);
   const openDevice = useStore((s) => s.openDevice);
+  const openFullscreen = useStore((s) => s.openFullscreen);
   const v = visualFor(device);
   const label = deviceLabel(house, device);
 
@@ -69,12 +75,20 @@ export function DeviceTile({ device }: { device: Device }) {
           aria-label={`${label} controls`}
           onClick={(e) => {
             e.stopPropagation();
-            openDevice(device.id);
+            if (isAudioDevice(device)) {
+              openFullscreen(device.id);
+            } else {
+              openDevice(device.id);
+            }
           }}
           onKeyDown={(e) => {
             if (e.key === "Enter" || e.key === " ") {
               e.stopPropagation();
-              openDevice(device.id);
+              if (isAudioDevice(device)) {
+                openFullscreen(device.id);
+              } else {
+                openDevice(device.id);
+              }
             }
           }}
         >

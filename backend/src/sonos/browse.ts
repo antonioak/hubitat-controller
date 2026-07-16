@@ -82,6 +82,54 @@ async function getFavorites(device: SonosDevice): Promise<ContentEntry[]> {
   }
 }
 
+export interface QueueEntry {
+  title: string;
+  artist?: string;
+  album?: string;
+}
+
+/** Browse the speaker's current play queue (Q:0). A follower's own queue is empty —
+ * callers must resolve to the group coordinator before browsing. */
+export async function getQueue(device: SonosDevice): Promise<QueueEntry[]> {
+  try {
+    const result = await device.ContentDirectoryService.Browse({
+      ObjectID: "Q:0",
+      BrowseFlag: "BrowseDirectChildren",
+      Filter: "dc:title,dc:creator,upnp:artist,upnp:album",
+      StartingIndex: 0,
+      RequestedCount: 200,
+      SortCriteria: "",
+    });
+    const raw = result.Result;
+    return raw && typeof raw === "string" ? parseQueueDidl(raw) : [];
+  } catch (err) {
+    console.error("[browse] getQueue failed:", err);
+    return [];
+  }
+}
+
+function parseQueueDidl(xml: string): QueueEntry[] {
+  xml = decodeEntities(xml);
+  const items: QueueEntry[] = [];
+  const itemRe = /<item\s+id="[^"]*"[^>]*>([\s\S]*?)<\/item>/g;
+  const titleRe = /<dc:title>([^<]*)<\/dc:title>/;
+  const creatorRe = /<dc:creator>([^<]*)<\/dc:creator>/;
+  const artistRe = /<upnp:artist[^>]*>([^<]*)<\/upnp:artist>/;
+  const albumRe = /<upnp:album>([^<]*)<\/upnp:album>/;
+  for (const [, inner] of xml.matchAll(itemRe)) {
+    const title = inner.match(titleRe)?.[1];
+    if (!title) continue;
+    const artist = inner.match(creatorRe)?.[1] ?? inner.match(artistRe)?.[1];
+    const album = inner.match(albumRe)?.[1];
+    items.push({
+      title: decodeEntities(title),
+      artist: artist ? decodeEntities(artist) : undefined,
+      album: album ? decodeEntities(album) : undefined,
+    });
+  }
+  return items;
+}
+
 interface DidlItem {
   id: string;
   title: string;

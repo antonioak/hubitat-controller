@@ -1,4 +1,5 @@
 import http from "http";
+import path from "path";
 import express from "express";
 import { loadConfig } from "./config";
 import { SonosDeviceManager } from "./sonos/manager";
@@ -38,6 +39,13 @@ async function main() {
   app.get("/health", (_req, res) => res.json({ ok: true, speakers: sonosManager.deviceCount }));
   app.use("/devices", devicesRouter(sonosManager));
   app.use("/content", contentRouter(sonosManager));
+
+  // Optionally host the dashboard itself. `npm run build:minipc` (in the repo root) stages
+  // dashboard.html + shc-config.json into backend/public, letting the mini-PC serve the dashboard
+  // and the backend from a single origin. If the directory is empty this is a no-op and the
+  // dashboard is still served from the Hubitat hub as before. `index: "dashboard.html"` makes `/`
+  // resolve to the bundle. No file collides with the API routes above, so order is irrelevant.
+  app.use(express.static(path.join(__dirname, "..", "public"), { index: "dashboard.html" }));
 
   server.listen(config.port, () => {
     console.log(`[server] listening on http://localhost:${config.port}`);

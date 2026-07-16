@@ -6,6 +6,18 @@ export interface ContentEntry {
   play?: string;
 }
 
+export interface QueueItem {
+  title: string;
+  artist?: string;
+  album?: string;
+}
+
+export interface QueueData {
+  items: QueueItem[];
+  /** 1-based index of the track playing now; 0 when nothing is playing. */
+  currentIndex: number;
+}
+
 type EventCallback = (e: DeviceEvent) => void;
 type StatusCallback = (s: ConnectionStatus) => void;
 
@@ -105,6 +117,16 @@ export class BackendClient {
     const res = await fetch(`${this.url}/content/all`);
     if (!res.ok) return [];
     return res.json() as Promise<ContentEntry[]>;
+  }
+
+  async fetchQueue(deviceId: string): Promise<QueueData> {
+    try {
+      const res = await fetch(`${this.url}/devices/${deviceId}/queue`);
+      if (!res.ok) return { items: [], currentIndex: 0 };
+      return (await res.json()) as QueueData;
+    } catch {
+      return { items: [], currentIndex: 0 };
+    }
   }
 
   disconnect(): void {

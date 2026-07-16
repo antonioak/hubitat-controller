@@ -41,6 +41,7 @@ const GROUP_PLAYBACK_COMMANDS = new Set([
   "stop",
   "nextTrack",
   "previousTrack",
+  "restartTrack",
   "shuffleOn",
   "shuffleOff",
   "repeatAll",

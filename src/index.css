@@ -3,8 +3,11 @@
   --bg-2: #131923;
   --surface: rgba(255, 255, 255, 0.045);
   --surface-hover: rgba(255, 255, 255, 0.08);
-  --border: rgba(255, 255, 255, 0.08);
-  --border-strong: rgba(255, 255, 255, 0.16);
+  /* Bumped well above the usual hairline values: the wall tablet (Fully Kiosk) washes out
+     low-alpha borders, so 0.08/0.16 were invisible on it. These read on that panel while
+     still looking clean in a desktop browser. */
+  --border: rgba(255, 255, 255, 0.20);
+  --border-strong: rgba(255, 255, 255, 0.32);
   --text: #e8edf3;
   --text-dim: #9aa6b6;
   --text-faint: #6b7585;
@@ -878,6 +881,298 @@ button {
   color: var(--text-dim);
 }
 
+/* ---------- Fullscreen now playing ---------- */
+.fullscreen-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(4, 7, 12, 0.85);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 51;
+  animation: fade 0.15s ease;
+}
+.fullscreen-view {
+  position: absolute;
+  inset: 0;
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+  padding: 18px;
+  gap: 20px;
+  overflow-y: auto;
+}
+.fullscreen-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 44px;
+}
+.fullscreen-header .close-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  color: var(--text-dim);
+  background: var(--surface);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.fullscreen-header .close-btn:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+.fullscreen-header .header-title {
+  font-size: 16px;
+  font-weight: 500;
+  color: var(--text-dim);
+}
+.fullscreen-content {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  padding: 0 8px;
+}
+/* Left column (art + controls). On mobile it's just the natural single-column flow. */
+.np-primary {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+.grouped-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: center;
+  text-align: center;
+}
+.grouped-speakers {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: center;
+  text-align: center;
+}
+.grouped-label {
+  font-size: 12px;
+  color: var(--text-dim);
+}
+.group-chips {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+.group-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  border: 0.5px solid color-mix(in srgb, var(--accent) 40%, transparent);
+  border-radius: 12px;
+  padding: 4px 10px;
+  color: var(--accent);
+}
+.group-chip-manage {
+  background: transparent;
+  border: 0.5px solid var(--border-strong);
+  cursor: pointer;
+}
+.group-chip-manage:hover {
+  background: var(--surface);
+  border-color: var(--border);
+}
+.np-section {
+  display: flex;
+  justify-content: center;
+}
+.np-art {
+  /* Override the component's fixed inline width/height so the art scales to its column,
+     capped at 320px. aspect-ratio keeps it square as height becomes auto. */
+  width: min(320px, 100%) !important;
+  height: auto !important;
+  aspect-ratio: 1;
+  border-radius: 16px;
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
+}
+.track-info {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  text-align: center;
+}
+.track-title {
+  font-size: 20px;
+  font-weight: 500;
+  color: var(--text);
+}
+.track-artist {
+  font-size: 15px;
+  color: var(--text-dim);
+}
+.progress-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.progress-time {
+  font-size: 12px;
+  color: var(--text-faint);
+}
+.transport {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 24px;
+  padding: 16px 0;
+}
+.transport button {
+  color: var(--text-dim);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: color 0.15s;
+}
+.transport button:hover {
+  color: var(--text);
+}
+.transport-side {
+  color: var(--text-faint);
+}
+.transport-side.on {
+  color: var(--accent);
+}
+.transport-main {
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  border: 1px solid rgba(122, 162, 255, 0.35);
+  color: var(--accent);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.transport-main:hover {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  border-color: rgba(122, 162, 255, 0.5);
+}
+.sonos-app-link {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  border: 0.5px solid color-mix(in srgb, var(--accent) 35%, transparent);
+  border-radius: 12px;
+  padding: 10px;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background 0.15s, border-color 0.15s;
+}
+.sonos-app-link:hover {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+}
+.fav-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.volume-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-strong);
+}
+.speakers-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 16px 0;
+  overflow-y: auto;
+  flex: 1;
+}
+
+.queue-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-strong);
+}
+.queue-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.queue-placeholder {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 16px;
+  background: var(--surface);
+  border: 0.5px solid var(--border);
+  border-radius: 12px;
+  min-height: 80px;
+}
+.queue-empty {
+  font-size: 14px;
+  color: var(--text-faint);
+}
+.queue-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px;
+  background: var(--surface);
+  border: 0.5px solid var(--border);
+  border-radius: 12px;
+}
+.queue-item.current {
+  background: var(--accent-soft);
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  border-left: 3px solid var(--accent);
+}
+/* Up-next rows are tappable — reset button chrome and give a clear press affordance. */
+.queue-item-btn {
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease, transform 0.06s ease;
+}
+.queue-item-btn:hover {
+  background: var(--surface-hover, color-mix(in srgb, var(--accent) 10%, var(--surface)));
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--border));
+}
+.queue-item-btn:active {
+  transform: scale(0.99);
+  background: var(--accent-soft);
+}
+.queue-item-title {
+  font-size: 14px;
+  color: var(--text);
+  font-weight: 500;
+}
+.queue-item.current .queue-item-title {
+  color: #dbe6ff;
+}
+.queue-item-artist {
+  font-size: 12px;
+  color: var(--text-dim);
+}
+.queue-item-now {
+  font-size: 12px;
+  color: var(--accent);
+  font-weight: 500;
+}
+
 @keyframes fade {
   from {
     opacity: 0;
@@ -890,6 +1185,64 @@ button {
   }
 }
 
+/* Tablet / desktop: two columns — art + controls on the left, queue on the right.
+   The columns scroll independently rather than the whole view. */
+@media (min-width: 768px) {
+  .fullscreen-view {
+    overflow: hidden;
+  }
+  .fullscreen-content {
+    display: grid;
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "primary queue"
+      "applink queue";
+    column-gap: 32px;
+    row-gap: 16px;
+    min-height: 0;
+    overflow: hidden;
+  }
+  .np-primary {
+    grid-area: primary;
+    min-height: 0;
+    overflow-y: auto;
+    gap: 18px;
+  }
+  /* Let the art section absorb the column's spare vertical space; the art grows to fill it
+     (capped at 320px) and shrinks if the column is short. This self-adjusts to any tablet
+     height without a magic vh number — no overflow on short screens, no slack on tall ones. */
+  .np-section {
+    flex: 1;
+    min-height: 0;
+    align-items: center;
+  }
+  .np-art {
+    width: auto !important;
+    height: auto !important;
+    max-width: min(320px, 100%);
+    max-height: 100%;
+  }
+  /* Give the slider rows enough height to fully contain the 26px thumb. Otherwise the
+     thumb overflows the thin row and, on the last control (volume), adds a few px to the
+     column's scroll height — enough to trip a scrollbar even though everything fits. */
+  .fullscreen-view .slider-row {
+    min-height: 26px;
+  }
+  .queue-section {
+    grid-area: queue;
+    min-height: 0;
+    overflow-y: auto;
+    border-top: none;
+    padding-top: 0;
+    border-left: 1px solid var(--border-strong);
+    padding-left: 24px;
+  }
+  .sonos-app-link {
+    grid-area: applink;
+  }
+}
+
 @media (max-width: 640px) {
   .sheet-overlay {
     align-items: flex-end;
@@ -899,5 +1252,19 @@ button {
     max-width: none;
     border-radius: 20px 20px 0 0;
     padding-bottom: 28px;
+  }
+  .fullscreen-view {
+    padding: 12px;
+    gap: 16px;
+  }
+  .fullscreen-header {
+    height: 40px;
+  }
+  .transport {
+    gap: 20px;
+  }
+  .transport-main {
+    width: 52px;
+    height: 52px;
   }
 }

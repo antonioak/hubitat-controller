@@ -22,6 +22,20 @@ export async function sendSonosCommand(
     case "previousTrack":
       await device.Previous();
       break;
+    case "restartTrack":
+      // Seek the current track back to its start (used by the "smart previous" behavior).
+      await device.AVTransportService.Seek({ InstanceID: 0, Unit: "REL_TIME", Target: "00:00:00" });
+      break;
+    case "setTrack": {
+      // Jump to a specific track in the queue (arg is the 1-based queue position) and play it.
+      const trackNr = Number(arg);
+      if (!Number.isFinite(trackNr) || trackNr < 1) {
+        throw new Error(`setTrack requires a positive track number, got: ${arg}`);
+      }
+      await device.AVTransportService.Seek({ InstanceID: 0, Unit: "TRACK_NR", Target: String(trackNr) });
+      await device.Play();
+      break;
+    }
     case "setVolume":
       await device.SetVolume(Number(arg));
       break;

@@ -1,6 +1,16 @@
 import { SonosManager, SonosDevice, ServiceEvents } from "@svrooij/sonos";
 import type { BackendConfig, SpeakerOverride } from "../config";
 import type { BackendEvent } from "../ws/broadcaster";
+import { getQueue, type QueueEntry } from "./browse";
+
+/** Parse a Sonos time string ("H:MM:SS" or "M:SS") to whole seconds. Returns null for
+ * empty/malformed values (streaming radio reports "" or "0:00:00" with no real duration). */
+function parseTimeToSeconds(t: unknown): number | null {
+  if (typeof t !== "string" || t === "") return null;
+  const parts = t.split(":").map(Number);
+  if (parts.some((n) => Number.isNaN(n))) return null;
+  return parts.reduce((acc, p) => acc * 60 + p, 0);
+}
 
 interface SpeakerEntry {
   device: SonosDevice;
@@ -46,6 +56,8 @@ export class SonosDeviceManager {
   private lastMeta = new Map<string, { trackDescription?: string; currentArtistName?: string; albumArtURI?: string }>();
   private emit: (event: BackendEvent) => void;
   private overrides: SpeakerOverride[];
+  // Periodic timer that polls each playing coordinator's track position.
+  private positionTimer?: ReturnType<typeof setInterval>;
 
   constructor(config: BackendConfig, emit: (event: BackendEvent) => void) {
     this.manager = new SonosManager();
@@ -115,6 +127,54 @@ export class SonosDeviceManager {
     // Reconcile after a short delay in case the topology poll or AVTransport polls
     // haven't all settled yet.
     setTimeout(() => this.reconcileGroupStatus(), 3000);
+    this.startPositionPolling();
+  }
+
+  /** Start the periodic track-position poll (idempotent — only one timer runs). Sonos does
+   * not push per-second position events, so we poll each playing coordinator on an interval
+   * and let the frontend interpolate between samples. */
+  private startPositionPolling(): void {
+    if (this.positionTimer) return;
+    this.positionTimer = setInterval(() => {
+      for (const [id] of this.speakers) {
+        // Followers share the coordinator's position; only poll coordinators that are playing.
+        if (this.coordinatorIfFollower(id)) continue;
+        if (this.lastStatus.get(id) !== "playing") continue;
+        void this.pollPosition(id);
+      }
+    }, 5000);
+  }
+
+  /** Poll one coordinator's GetPositionInfo and emit duration/position to it and its followers. */
+  private async pollPosition(coordinatorHubitatId: string): Promise<void> {
+    if (this.coordinatorIfFollower(coordinatorHubitatId)) return;
+    const device = this.speakers.get(coordinatorHubitatId)?.device;
+    if (!device) return;
+    try {
+      const posInfo = await device.AVTransportService.GetPositionInfo({ InstanceID: 0 });
+      this.emitPosition(coordinatorHubitatId, posInfo);
+    } catch {
+      // Transient — the next interval will retry.
+    }
+  }
+
+  /** Emit trackDuration + trackPosition (seconds) to a coordinator and all its followers. */
+  private emitPosition(coordinatorHubitatId: string, posInfo: { TrackDuration?: unknown; RelTime?: unknown }): void {
+    const durationSec = parseTimeToSeconds(posInfo.TrackDuration);
+    const positionSec = parseTimeToSeconds(posInfo.RelTime);
+    if (durationSec == null && positionSec == null) return;
+    const targets = [coordinatorHubitatId];
+    for (const group of this.groups.values()) {
+      if (group.coordinatorHubitatId === coordinatorHubitatId && group.memberHubitatIds.length > 1) {
+        for (const memberId of group.memberHubitatIds) {
+          if (memberId !== coordinatorHubitatId) targets.push(memberId);
+        }
+      }
+    }
+    for (const id of targets) {
+      if (durationSec != null) this.emit({ source: "DEVICE", deviceId: id, name: "trackDuration", value: durationSec });
+      if (positionSec != null) this.emit({ source: "DEVICE", deviceId: id, name: "trackPosition", value: positionSec });
+    }
   }
 
   private reconcileGroupStatus(): void {
@@ -173,6 +233,12 @@ export class SonosDeviceManager {
           this.propagateMetaToFollowers(hubitatId, stored);
         }
       }
+      // Any transport or track change can shift duration/position (new track, pause, seek).
+      // The event itself doesn't carry them, so poll once after a short settle so
+      // GetPositionInfo reflects the new track rather than the outgoing one.
+      if (data.TransportState !== undefined || data.CurrentTrackMetaData) {
+        setTimeout(() => this.pollPosition(hubitatId), 800);
+      }
     });
 
     // Volume + mute
@@ -212,6 +278,7 @@ export class SonosDeviceManager {
       ]);
 
       this.emitStatus(hubitatId, mapTransportState(String(info.CurrentTransportState ?? "")));
+      this.emitPosition(hubitatId, posInfo);
 
       const meta = posInfo.TrackMetaData;
       if (meta && typeof meta === "object") {
@@ -295,6 +362,7 @@ export class SonosDeviceManager {
     if (!device) return;
     try {
       const posInfo = await device.AVTransportService.GetPositionInfo({ InstanceID: 0 });
+      this.emitPosition(coordinatorHubitatId, posInfo);
       const meta = posInfo.TrackMetaData;
       if (!meta || typeof meta !== "object") return;
       const m = meta as { Title?: string; Artist?: string; AlbumArtUri?: string };
@@ -415,6 +483,28 @@ export class SonosDeviceManager {
   /** Return any ready device — used for household-wide queries like playlist enumeration. */
   getAnyDevice(): SonosDevice | undefined {
     return this.speakers.values().next().value?.device;
+  }
+
+  /** The current play queue for a speaker plus the 1-based index of the track playing now.
+   * A follower's own queue is empty, so resolve to the group coordinator first — that's where
+   * the shared queue and the current-track pointer live. `currentIndex` is 0 when nothing is
+   * playing or the position can't be read. Note: Q:0 reflects Sonos's real play order — enabling
+   * shuffle physically reorders the queue (and disabling restores the original order), so the
+   * items after currentIndex are the genuine up-next under shuffle too. */
+  async getQueue(hubitatId: string): Promise<{ items: QueueEntry[]; currentIndex: number }> {
+    const coordinatorId = this.coordinatorIfFollower(hubitatId) ?? hubitatId;
+    const device = this.speakers.get(coordinatorId)?.device;
+    if (!device) return { items: [], currentIndex: 0 };
+    const items = await getQueue(device);
+    let currentIndex = 0;
+    try {
+      const posInfo = await device.AVTransportService.GetPositionInfo({ InstanceID: 0 });
+      const t = Number(posInfo.Track);
+      if (Number.isFinite(t) && t > 0) currentIndex = t;
+    } catch {
+      // Leave currentIndex at 0 — the frontend then shows the queue from the top with no highlight.
+    }
+    return { items, currentIndex };
   }
 
   get deviceCount(): number {

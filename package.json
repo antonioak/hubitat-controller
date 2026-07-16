@@ -8,6 +8,11 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "build:hub": "npm run build && node -e \"require('fs').copyFileSync('dist/index.html','dist/dashboard.html')\"",
+    "build:minipc": "npm run build:hub && node -e \"const fs=require('fs');fs.mkdirSync('backend/public',{recursive:true});fs.copyFileSync('dist/dashboard.html','backend/public/dashboard.html')\"",
+    "build:backend": "npm --prefix backend run build",
+    "build:deploy": "npm run build:minipc && npm run build:backend",
+    "bundle": "node scripts/bundle-backend.mjs",
+    "bundle:zip": "node scripts/bundle-backend.mjs --zip",
     "preview": "vite preview",
     "typecheck": "tsc -b --noEmit"
   },

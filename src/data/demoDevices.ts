@@ -51,6 +51,8 @@ export const DEMO_DEVICES: Device[] = [
     attributes: {
       status: "playing",
       trackDescription: "Dreams — Fleetwood Mac",
+      trackPosition: 72,
+      trackDuration: 257,
       volume: 28,
       mute: "unmuted",
     },
