@@ -93,7 +93,7 @@ function GroupedWith({
 
   return (
     <div className="grouped-speakers">
-      <span className="grouped-label">{isGrouped ? "Playing on" : "Speakers"}</span>
+      <span className="grouped-label">Speakers:</span>
       <div className="group-chips">
         {visiblePeers.map((p) => (
           <span key={p.id} className="group-chip">
@@ -339,7 +339,7 @@ export function NowPlayingFullscreen() {
           <button className="close-btn" aria-label="Close" onClick={() => close(null)}>
             <Icon name="chevron-down" size={20} />
           </button>
-          <span className="header-title">Now playing</span>
+          <span className="header-title">Now playing · {device.label}</span>
           <div style={{ width: 20 }} />
         </div>
 
@@ -352,7 +352,7 @@ export function NowPlayingFullscreen() {
               </div>
 
               <div className="np-section">
-                <AlbumArt url={albumArtUrl(device)} size={320} className="np-art" />
+                <AlbumArt url={albumArtUrl(device)} size={380} className="np-art" />
               </div>
 
               <div className="track-info">
@@ -400,9 +400,16 @@ export function NowPlayingFullscreen() {
                 )}
               </div>
 
+              <div className="volume-section">
+                <button className="inline-btn" aria-label={muted ? "Unmute" : "Mute"} onClick={() => send(muted ? "unmute" : "mute")}>
+                  <Icon name={muted ? "volume-off" : "volume"} size={20} />
+                </button>
+                <Slider value={num(a.volume)} onCommit={(v) => send("setVolume", v)} />
+              </div>
+
               {favItems.length > 0 && (
                 <div className="fav-section">
-                  <label className="ctl-label">Favorites</label>
+                  <span className="grouped-label">Favorites:</span>
                   <div className="fav-list">
                     {favItems.map((c, i) => {
                       const current = c.play === "loadFavorite" ? currentFavorite : currentPlaylist;
@@ -430,16 +437,6 @@ export function NowPlayingFullscreen() {
                   </div>
                 </div>
               )}
-
-              <div className="volume-section">
-                <label className="ctl-label">
-                  Volume
-                  <button className="inline-btn" aria-label={muted ? "Unmute" : "Mute"} onClick={() => send(muted ? "unmute" : "mute")}>
-                    <Icon name={muted ? "volume-off" : "volume"} size={18} />
-                  </button>
-                </label>
-                <Slider value={num(a.volume)} onCommit={(v) => send("setVolume", v)} />
-              </div>
             </div>
 
             <div className="queue-section" ref={queueSectionRef}>
