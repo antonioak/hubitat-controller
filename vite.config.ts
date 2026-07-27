@@ -3,10 +3,10 @@ import react from "@vitejs/plugin-react";
 import { viteSingleFile } from "vite-plugin-singlefile";
 
 // Build target: a single self-contained dashboard.html that can be uploaded to the
-// Hubitat File Manager and served from http://{hub_ip}/local/dashboard.html.
+// Hubitat File Manager and served from http://<hub-ip>/local/dashboard.html.
 //
 // For local development against the real hub, set HUB_URL in a .env.local file, e.g.:
-//   HUB_URL=http://192.168.1.50
+//   HUB_URL=http://<hub-ip>
 // The dev server then proxies REST (/apps) and the event websocket (/eventsocket) to the
 // hub so the browser sees them as same-origin (avoids CORS during dev). Without HUB_URL
 // the app still runs fine in demo mode.

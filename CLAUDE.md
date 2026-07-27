@@ -16,7 +16,7 @@ The dev server is configured in `.claude/launch.json` (name: "dev", port 5173). 
 
 ## Deployment
 
-- **Hubitat hub (dashboard):** copy `dist/dashboard.html` to the Hubitat File Manager at `http://192.168.1.52/`.
+- **Hubitat hub (dashboard):** copy `dist/dashboard.html` to the Hubitat File Manager at `http://<hub-ip>/`.
 - **Mini-PC (backend + dashboard):** this repo is the build machine. `npm run build:backend` (or `build:deploy`) stages a turnkey bundle at `deploy/backend/` via `scripts/bundle-backend.mjs` — `dist/` + `public/` + `node_modules/` + `package.json` + `backend-config.json`. Copy that folder to the mini-PC and run `npm start` (no build/install on the target, as long as it is the same OS + CPU arch). `npm run bundle:zip` also emits `deploy/shc-backend-bundle.zip` for single-file transfer. `deploy/` is git-ignored (platform-specific `node_modules`; configs carry the Maker API token + speaker IPs).
 
 See `docs/DEPLOY.md` for full instructions.
@@ -42,7 +42,7 @@ Never hardcode or commit the Hubitat Maker API token. It is loaded at runtime fr
 
 - **Static-first dashboard; the backend is optional and additive.** The dashboard is still a single `dashboard.html` deployed to Hubitat's file server, and must work fully with Hubitat alone when no backend is configured. The Phase 2 mini-PC backend (`backend/`) is an *enhancement layer* for Sonos only — if `backendUrl` is absent or unreachable, `store.ts` falls back to `HubitatClient` and everything still works. Never make the dashboard depend on the backend for non-Sonos devices.
 - **Hubitat stays canonical; the backend owns Sonos playback state.** Hubitat device IDs are canonical and drive room/device structure. When the backend is live, it is authoritative for Sonos `status`/`trackDescription`/`currentArtistName`/`albumArtURI` — `hybrid.ts` drops Hubitat's events for those attrs and `store.ts` preserves them across poll resyncs. Hubitat doesn't know about ad-hoc groups formed via the local Sonos API and would otherwise report followers as stopped.
-- **WebSocket is primary, polling is fallback.** Real-time updates come from `ws://{hub}/eventsocket`. The periodic poll resync exists only as a fallback — do not replace the WebSocket path with polling.
+- **WebSocket is primary, polling is fallback.** Real-time updates come from `ws://<hub-ip>/eventsocket`. The periodic poll resync exists only as a fallback — do not replace the WebSocket path with polling.
 - **Optimistic updates + event suppression must be preserved.** `store.ts` applies optimistic attribute changes immediately on command dispatch, then suppresses inbound event echoes until the device confirms the exact value sent (or 5000ms elapses). This is the `pending`/`shouldIgnoreEvent` system. Do not replace it with a fixed time window — that was v1 and caused slow devices (Tapo switches) to clobber the chosen value with stale echoes.
 - **`house.json` is not loaded.** Room/device structure comes entirely from the Maker API (`/devices/all` exposes `room` + `roomId`). `house.json` is reserved for a future organization overlay and is not wired up.
 

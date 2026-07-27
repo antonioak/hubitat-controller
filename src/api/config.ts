@@ -25,7 +25,7 @@ export interface AppConfig {
   announcementRepeat: number;
   /** Seconds to wait between announcement repeats. Defaults to 4. */
   announcementRepeatDelay: number;
-  /** Optional URL of the mini-PC backend (e.g. "http://192.168.1.200:3001"). When set, the
+  /** Optional URL of the mini-PC backend (e.g. "http://<backend-ip>:3001"). When set, the
    *  dashboard connects to the backend for Sonos commands and real-time state. */
   backendUrl?: string;
 }

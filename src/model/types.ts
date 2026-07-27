@@ -90,7 +90,7 @@ export interface AppLink {
   match: string;
   /** Button label shown in the panel header, e.g. "Open in Sonos". */
   label: string;
-  /** URL or deep-link scheme to open, e.g. "sonos://" or "http://192.168.1.10". */
+  /** URL or deep-link scheme to open, e.g. "sonos://" or "http://<device-ip>". */
   url: string;
 }
 

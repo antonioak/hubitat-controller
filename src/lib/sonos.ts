@@ -1,7 +1,7 @@
 import type { Device } from "../model/types";
 
 // The Sonos Advanced Controller reports album art as an HTML snippet like
-// `<br><img src="http://192.168.1.6:1400/getaa?...">`. Pull the absolute URL out of it.
+// `<br><img src="http://<speaker-ip>:1400/getaa?...">`. Pull the absolute URL out of it.
 export function albumArtUrl(d: Device): string | null {
   const raw = d.attributes.albumArtURI;
   if (typeof raw !== "string" || !raw) return null;

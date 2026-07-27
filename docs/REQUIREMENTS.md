@@ -159,7 +159,7 @@ is talking to a real hub or sample data.
 - **Secrets are not committed.** The config file and the house layout are git-ignored; the repo
   ships only `*.example.json` templates with placeholders.
 - **Single-file build** produces one `dashboard.html` (CSS/JS inlined) that can be uploaded to the
-  hub's File Manager and opened at `http://{hub_ip}/local/dashboard.html`.
+  hub's File Manager and opened at `http://<hub-ip>/local/dashboard.html`.
 - **Known limitation:** because v1 has no backend, the runtime config (including the token) is
   fetched by the browser and is therefore readable by anything that can reach the dashboard URL
   on the local network. This is acceptable for a trusted LAN and is the main reason a backend

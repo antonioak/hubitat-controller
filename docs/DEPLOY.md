@@ -18,7 +18,7 @@ The dashboard talks to your hub through Hubitat's **Maker API** app. If you have
 4. Click **Done**, then reopen the Maker API instance. It lists endpoint URLs shaped like:
 
    ```
-   http://{hub_ip}/apps/api/27/devices?access_token=xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
+   http://<hub-ip>/apps/api/27/devices?access_token=xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
    ```
 
    - The number after `/api/` (here `27`) is your **`appId`**.
@@ -80,7 +80,7 @@ In the Hubitat web UI: **Settings → File Manager → + Choose** and upload:
 - `dist/dashboard.html`
 - `shc-config.json`
 
-Then open: `http://{hub_ip}/local/dashboard.html`
+Then open: `http://<hub-ip>/local/dashboard.html`
 
 The status pill should read **Connected** (it reads **Demo mode** if `shc-config.json` is
 missing or still has placeholder `REPLACE_…` values).
@@ -88,7 +88,7 @@ missing or still has placeholder `REPLACE_…` values).
 ## 5. Mount on a tablet (Fully Kiosk Browser)
 
 1. Install **Fully Kiosk Browser** on the tablet.
-2. Set the **Start URL** to `http://{hub_ip}/local/dashboard.html`.
+2. Set the **Start URL** to `http://<hub-ip>/local/dashboard.html`.
 3. Enable **fullscreen / kiosk mode** and disable screen timeout as desired.
 4. In the app, navigate to the room this tablet lives in and tap **Set as default** — that
    tablet now opens to that room. (Each tablet remembers its own default via local storage;
@@ -109,7 +109,7 @@ dashboard depends on the mini-PC being up. Keep the hub copy as your always-on f
 is a low-maintenance appliance, whereas the mini-PC will reboot for updates.
 
 The backend serves whatever is in `backend/public/` (`express.static`, with `dashboard.html` as
-the index), so `http://{mini_pc}:{port}/` returns the dashboard. When the directory is empty this
+the index), so `http://<backend-ip>:<port>/` returns the dashboard. When the directory is empty this
 is a no-op.
 
 > **The one gotcha:** `hubUrl` defaults to the *page origin*. Served from the hub that resolves to
@@ -136,8 +136,8 @@ is a no-op.
    {
      "appId": "27",
      "token": "xxxxxxxx-…",
-     "hubUrl": "http://192.168.1.52",                 // pinned to the hub — required off-hub
-     "backendUrl": "http://192.168.1.200:3001",       // the mini-PC's own address
+     "hubUrl": "http://<hub-ip>",                     // pinned to the hub — required off-hub
+     "backendUrl": "http://<backend-ip>:3001",        // the mini-PC's own address
      ...
    }
    ```
@@ -145,7 +145,7 @@ is a no-op.
    Both `backend/public/dashboard.html` and `backend/public/shc-config.json` are git-ignored (the
    config carries the Maker API token).
 
-3. **Start the backend** and open `http://{mini_pc}:{port}/` (default port `3001`). The status
+3. **Start the backend** and open `http://<backend-ip>:<port>/` (default port `3001`). The status
    pill should read **Connected**.
 
 Add Tailscale on that box for remote access. A backend can later also proxy the Maker API (hiding

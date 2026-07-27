@@ -1,8 +1,8 @@
 {
   "appId": "REPLACE_WITH_MAKER_API_APP_ID",
   "token": "REPLACE_WITH_MAKER_API_ACCESS_TOKEN",
-  "hubUrl": "http://192.168.1.52",
-  "backendUrl": "REPLACE_WITH_MINI_PC_URL_e.g._http://192.168.1.200:3001",
+  "hubUrl": "http://<hub-ip>",
+  "backendUrl": "REPLACE_WITH_MINI_PC_URL_e.g._http://<backend-ip>:3001",
   "pollIntervalMs": 30000,
   "lightTransitionSeconds": 0,
   "announcementPrefix": "Hello",

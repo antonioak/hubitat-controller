@@ -24,7 +24,7 @@ Open http://localhost:5173. With no config it runs in demo mode.
 ### Connect to your hub (local dev)
 
 1. Copy `.env.example` to `.env.local` and set `HUB_URL` to your hub, e.g.
-   `HUB_URL=http://192.168.1.50`. The dev server proxies REST + the event websocket so the
+   `HUB_URL=http://<hub-ip>`. The dev server proxies REST + the event websocket so the
    browser sees them as same-origin.
 2. Copy `public/shc-config.example.json` to `public/shc-config.json` and fill in your Maker
    API `appId` and `token`. This file is git-ignored — never commit your token. (New to the
@@ -38,7 +38,7 @@ Open http://localhost:5173. With no config it runs in demo mode.
 npm run build:hub          # emits dist/dashboard.html (single self-contained file)
 ```
 
-Upload to the Hubitat File Manager, then open `http://{hub_ip}/local/dashboard.html`.
+Upload to the Hubitat File Manager, then open `http://<hub-ip>/local/dashboard.html`.
 See [docs/DEPLOY.md](docs/DEPLOY.md) for the full checklist (config files, Fully Kiosk,
 default room per tablet).
 
