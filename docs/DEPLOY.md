@@ -100,53 +100,149 @@ Re-run `npm run build:hub` and re-upload `dashboard.html`. The config file stays
 When you add devices in Hubitat (and to the Maker API app), they appear automatically — no
 rebuild needed.
 
-## Hosting the dashboard on the mini-PC backend (optional)
+## Deploy the mini-PC backend (Phase 2 — optional)
 
-The same `dashboard.html` works unchanged behind any static file server, so the Phase 2 backend
-(`backend/`) can serve the dashboard itself — the dashboard and the backend then share one origin.
-This is **additive**: the Hubitat File Manager copy stays canonical, and nothing about the
-dashboard depends on the mini-PC being up. Keep the hub copy as your always-on fallback; the hub
-is a low-maintenance appliance, whereas the mini-PC will reboot for updates.
+The Phase 2 backend (`backend/`) is a small Node/Express service that adds **enhanced Sonos
+control** (ad-hoc grouping, authoritative playback state, combined playlists + favorites) and can
+**host the dashboard itself** so the dashboard and backend share one origin. It is **additive**:
+the Hubitat File Manager copy of the dashboard stays canonical, and nothing outside Sonos depends
+on the mini-PC being up. Skip this whole section if the hub dashboard is all you need.
 
-The backend serves whatever is in `backend/public/` (`express.static`, with `dashboard.html` as
-the index), so `http://<backend-ip>:<port>/` returns the dashboard. When the directory is empty this
-is a no-op.
+> This repo is the **build machine**. You build a turnkey bundle here, copy it to the mini-PC, and
+> run it — **no build and no `npm install` on the target**, as long as it's the same OS + CPU
+> architecture (the bundle ships `node_modules`). See `scripts/bundle-backend.mjs`.
 
-> **The one gotcha:** `hubUrl` defaults to the *page origin*. Served from the hub that resolves to
-> the hub automatically; served from the mini-PC it would resolve to the mini-PC and every Hubitat
-> command would go to the wrong host. When hosting on the mini-PC you **must set `hubUrl`
-> explicitly** to the hub's address. The example config already pins it.
+### Prerequisites
 
-1. **Stage the bundle** — from the repo root:
+- **Build machine (this repo):** Node 20+ with the repo deps installed:
+  ```bash
+  npm install
+  npm install --prefix backend
+  ```
+- **Mini-PC (the target):** just a **Node 20+ runtime** to run `npm start`. Same OS + CPU arch as
+  the build machine ⇒ the copied `node_modules` runs as-is; a different arch ⇒ run `npm ci` on the
+  target instead (step 5).
 
-   ```bash
-   npm run build:minipc
-   ```
+### 1. Configure the backend (Sonos)
 
-   This runs `build:hub` and copies `dist/dashboard.html` into `backend/public/`. Re-run it
-   whenever the dashboard changes.
+Copy the template and set the port + how speakers are found:
 
-2. **Create the runtime config** — copy the mini-PC template and fill it in:
+```bash
+cp backend/backend-config.example.json backend/backend-config.json
+```
 
-   ```bash
-   cp backend/public/shc-config.example.json backend/public/shc-config.json
-   ```
+```jsonc
+{
+  "port": 3001,
+  "sonos": {
+    "discovery": "auto",   // "auto" = UPnP multicast discovery on the LAN
+    "speakers": []         // optional manual overrides (below)
+  }
+}
+```
 
-   ```jsonc
-   {
-     "appId": "27",
-     "token": "xxxxxxxx-…",
-     "hubUrl": "http://<hub-ip>",                     // pinned to the hub — required off-hub
-     "backendUrl": "http://<backend-ip>:3001",        // the mini-PC's own address
-     ...
-   }
-   ```
+`discovery: "auto"` finds speakers by UPnP and is enough for most setups. If multicast is flaky on
+your network, use `"manual"` and list speakers explicitly:
 
-   Both `backend/public/dashboard.html` and `backend/public/shc-config.json` are git-ignored (the
-   config carries the Maker API token).
+```jsonc
+"speakers": [
+  { "ip": "<speaker-ip>", "name": "Living Room" }
+  // optional: add "hubitatLabel" or "hubitatDeviceId" if the Hubitat
+  // device label doesn't follow the "{name} Sonos" pattern
+]
+```
 
-3. **Start the backend** and open `http://<backend-ip>:<port>/` (default port `3001`). The status
-   pill should read **Connected**.
+This file is git-ignored (it carries speaker IPs); it gets bundled to the mini-PC in step 3.
 
-Add Tailscale on that box for remote access. A backend can later also proxy the Maker API (hiding
-the token) and persist a house layout server-side.
+### 2. Configure the dashboard for the mini-PC
+
+The backend serves the dashboard out of `backend/public/`. Create its runtime config there:
+
+```bash
+cp backend/public/shc-config.example.json backend/public/shc-config.json
+```
+
+```jsonc
+{
+  "appId": "27",
+  "token": "xxxxxxxx-…",
+  "hubUrl": "http://<hub-ip>",               // REQUIRED off-hub — see gotcha
+  "backendUrl": "http://<backend-ip>:3001",  // the mini-PC's own address + port
+  ...
+}
+```
+
+> **The one gotcha:** `hubUrl` defaults to the *page origin*. Served from the hub it resolves to the
+> hub automatically; served from the mini-PC it would resolve to the mini-PC and every Hubitat
+> command would hit the wrong host. When the mini-PC hosts the dashboard you **must set `hubUrl`
+> explicitly** to the hub's address. `backendUrl` is what points the dashboard at the backend for
+> Sonos.
+
+Both `backend/public/dashboard.html` and `backend/public/shc-config.json` are git-ignored (the
+config carries the Maker API token).
+
+### 3. Build the turnkey bundle
+
+From the repo root:
+
+```bash
+npm run build:deploy
+```
+
+This builds the dashboard, stages it into `backend/public/`, compiles the backend, and assembles a
+self-contained bundle at **`deploy/backend/`**:
+
+```
+deploy/backend/
+  dist/                compiled server
+  public/              dashboard.html + shc-config.json  (served at /)
+  node_modules/        runtime deps — so the target needs no install
+  package.json         defines `npm start`
+  package-lock.json
+  backend-config.json  port + Sonos config
+```
+
+For single-file transfer, `npm run bundle:zip` also emits `deploy/shc-backend-bundle.zip`.
+(`deploy/` is git-ignored — platform-specific `node_modules`, plus configs holding the token +
+speaker IPs.)
+
+> **Backend-only variant:** to keep serving the dashboard from the hub and use the mini-PC purely
+> as the Sonos API, leave `backend/public/` without a dashboard and run `npm run build:backend`
+> instead. Then point the hub-hosted dashboard's `backendUrl` at the mini-PC.
+
+### 4. Copy the bundle to the mini-PC
+
+Copy the whole `deploy/backend/` folder (or unzip `shc-backend-bundle.zip`) to the mini-PC — e.g.
+`C:\shc-backend\` or `/opt/shc-backend/`. Keep `dist/` and `public/` as siblings; the server
+resolves `../public` from `dist/`.
+
+### 5. Start it
+
+Install a **Node 20+ runtime** on the mini-PC if it doesn't have one, then from the copied folder:
+
+```bash
+npm start        # = node dist/index.js
+```
+
+You should see `[server] listening on http://localhost:3001`. If the target is a **different OS or
+CPU arch** than the build machine, the copied `node_modules` won't be compatible — run `npm ci`
+once in the folder first (needs the same Node major version).
+
+### 6. Verify
+
+- `http://<backend-ip>:3001/` → the dashboard; the status pill should read **Connected**.
+- `http://<backend-ip>:3001/health` → `{"ok":true,"speakers":N}` with your speaker count.
+
+### 7. Keep it running + remote access
+
+- **Run as a service** so it survives reboots: Windows → NSSM or a Task Scheduler "at startup" task
+  (or `pm2`); Linux → a `systemd` unit (or `pm2`). Wrap `npm start` (or `node dist/index.js`).
+- **Remote access:** install **Tailscale** on the mini-PC and reach it over the tailnet. It's plain
+  HTTP on the LAN and the token is still browser-fetched, so don't expose the backend directly to
+  the internet — go through the overlay network.
+
+### Updating later
+
+Re-run `npm run build:deploy` on the build machine and re-copy `deploy/backend/` to the mini-PC
+(the bundler skips the `node_modules` copy when deps haven't changed, so rebuilds are fast), then
+restart the service. Dashboard-only changes just need the refreshed `public/dashboard.html`.
