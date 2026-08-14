@@ -116,17 +116,29 @@ export class SonosDeviceManager {
         this.speakers.set(hubDev.id, entry);
         this.nameToId.set(sonosDevice.Name.toLowerCase(), hubDev.id);
         this.subscribeToDevice(sonosDevice, hubDev.id);
-        this.pollInitialState(sonosDevice, hubDev.id);
       }
     }
 
-    // Poll group topology once — after ALL speakers are in nameToId — so every
-    // member can be resolved. Individual pollInitialState calls race against
-    // incomplete nameToId maps and cannot be relied upon for this.
-    this.pollGroupTopology();
-    // Reconcile after a short delay in case the topology poll or AVTransport polls
-    // haven't all settled yet.
-    setTimeout(() => this.reconcileGroupStatus(), 3000);
+    // Poll group topology once — after ALL speakers are in nameToId — so every member can
+    // be resolved and each speaker's coordinator/follower role is known before we snapshot.
+    // Individual polls race against an incomplete nameToId map and cannot be relied upon here.
+    //
+    // Then push a FRESH playback-state snapshot for every mapped speaker. This runs on every
+    // (re)connect, not just the first registration. The dashboard seeds each device's `status`
+    // from Hubitat's device list, which can be stale ("playing" while the speaker is actually
+    // paused) whenever Hubitat's own Sonos event subscription lapses. The backend otherwise
+    // only emits `status` on live AVTransport *changes*, so a client that connects while a
+    // speaker sits idle would keep Hubitat's stale value indefinitely — the recurring phantom
+    // "playing" bug. Re-polling here makes the backend assert its authoritative state on
+    // connect. Followers are skipped (their own transport reports STOPPED); reconcileGroupStatus
+    // propagates the coordinator's status to them once the fresh polls have settled.
+    void this.pollGroupTopology().then(() => {
+      for (const [id, entry] of this.speakers) {
+        if (this.coordinatorIfFollower(id)) continue;
+        void this.pollInitialState(entry.device, id);
+      }
+      setTimeout(() => this.reconcileGroupStatus(), 1500);
+    });
     this.startPositionPolling();
   }
 
