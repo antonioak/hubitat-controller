@@ -14,16 +14,12 @@ export async function getCombinedContent(device: SonosDevice): Promise<ContentEn
     getFavorites(device),
   ]);
 
-  // Playlist IDs after stripping "SQ:" prefix, for dedup
-  const playlistIds = new Set(playlists.map((p) => String(p.id)));
-
-  // Only keep favorites that are not already covered by a SQ: playlist entry.
-  // FV:2 items whose underlying res references an SQ: playlist show up as duplicates.
-  const extraFavorites = favorites.filter((f) => {
-    const id = String(f.id);
-    // Drop if the raw FV: id contains an SQ: reference or matches a known playlist id
-    return !id.includes("SQ:") && !playlistIds.has(id);
-  });
+  // Favorites and playlists live in different id namespaces (FV:2/N vs SQ:N), so we can't
+  // dedup by id. A Sonos playlist saved as a favorite would surface in both lists — drop
+  // those by matching title (getFavorites already discards SQ-referencing favorites, so this
+  // is just a belt-and-suspenders guard).
+  const playlistNames = new Set(playlists.map((p) => p.name.toLowerCase()));
+  const extraFavorites = favorites.filter((f) => !playlistNames.has(f.name.toLowerCase()));
 
   return [...playlists, ...extraFavorites];
 }
@@ -65,14 +61,23 @@ async function getFavorites(device: SonosDevice): Promise<ContentEntry[]> {
 
     const raw = result.Result;
     const items = raw && typeof raw === "string" ? parseDidlWithRes(raw) : [];
-    // Sonos reserves FV:2/0, FV:2/1, FV:2/2 for curated content (Trending Now,
-    // Discover Sonos Radio, Sonos Presents). User-added favorites get IDs >= 3.
     const userAdded = items.filter((item) => {
+      // Sonos reserves FV:2/0, FV:2/1, FV:2/2 for curated content (Trending Now,
+      // Discover Sonos Radio, Sonos Presents). User-added favorites get IDs >= 3.
       const numericId = Number(item.id.replace(/^FV:2\//, ""));
-      return !isNaN(numericId) && numericId >= 3;
+      if (isNaN(numericId) || numericId < 3) return false;
+      // Drop folder-type shortcuts (e.g. Amazon Music "My Music" / "Playlists"). These are
+      // browse containers, not tracks — the driver can't play them. The container class lives
+      // in the still-encoded inner <r:resMD> metadata, so match the class substring directly.
+      if ((item.inner ?? "").includes("object.container")) return false;
+      // Drop favorites that are really Sonos playlists — they surface separately under SQ:.
+      if ((item.inner ?? "").includes("SQ:")) return false;
+      return true;
     });
     return userAdded.map((item) => ({
-      id: item.title,
+      // The Hubitat driver's loadFavorite takes the numeric FV:2 id (mirrors loadPlaylist,
+      // which takes the numeric SQ id). Passing the title matched nothing and silently failed.
+      id: item.id.replace(/^FV:2\//, ""),
       name: item.title,
       play: "loadFavorite" as const,
     }));
@@ -135,6 +140,9 @@ interface DidlItem {
   title: string;
   res?: string;
   upnpClass?: string;
+  /** Raw inner markup of the <item>/<container> (incl. still-encoded <r:resMD>), for
+   *  inspecting nested metadata like the underlying object.container class. */
+  inner?: string;
 }
 
 function decodeEntities(s: string): string {
@@ -167,6 +175,7 @@ function parseDidlWithRes(xml: string): DidlItem[] {
         title: decodeEntities(titleMatch[1]),
         res: resMatch?.[1],
         upnpClass: classMatch?.[1],
+        inner,
       });
     }
   }

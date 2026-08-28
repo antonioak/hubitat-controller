@@ -7,7 +7,9 @@ export function RoomRail() {
   const house = useStore((s) => s.house);
   const devices = useStore((s) => s.devices);
   const currentRoom = useStore((s) => s.currentRoom);
+  const view = useStore((s) => s.view);
   const setRoom = useStore((s) => s.setRoom);
+  const setView = useStore((s) => s.setView);
   const allowedRooms = useStore((s) => s.allowedRooms);
 
   const byRoom = devicesByRoom(house, Object.values(devices));
@@ -31,14 +33,23 @@ export function RoomRail() {
         <Icon name="home" size={20} color="var(--accent)" />
         <span>{house.homeName}</span>
       </div>
+      <button
+        className={`room${view === "home" ? " active" : ""}`}
+        onClick={() => setView("home")}
+        aria-current={view === "home"}
+      >
+        <Icon name="layout-grid" size={18} />
+        <span>Home</span>
+      </button>
       {rooms.map((room) => {
         const count = activeCount(room.id);
+        const active = view === "room" && room.id === currentRoom;
         return (
           <button
             key={room.id}
-            className={`room${room.id === currentRoom ? " active" : ""}`}
+            className={`room${active ? " active" : ""}`}
             onClick={() => setRoom(room.id)}
-            aria-current={room.id === currentRoom}
+            aria-current={active}
           >
             <Icon name={room.icon} size={18} />
             <span>{room.name}</span>

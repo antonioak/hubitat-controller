@@ -18,6 +18,67 @@ export interface QueueData {
   currentIndex: number;
 }
 
+export interface CalendarEvent {
+  id: string;
+  title: string;
+  /** ISO start/end. For all-day events these are date-only ("YYYY-MM-DD"). */
+  start: string;
+  end?: string;
+  allDay: boolean;
+  location?: string;
+  /** Source calendar display name, e.g. "Mom", "Kids". */
+  calendar?: string;
+  /** Source calendar color (hex), for a per-calendar accent dot. */
+  color?: string;
+}
+
+export interface CalendarData {
+  /** False when the backend has no Google credentials yet — render a "connect" prompt. */
+  configured: boolean;
+  events: CalendarEvent[];
+  /** Present when the backend needs a (re)authorization; the URL to open to grant access. */
+  authUrl?: string;
+  error?: string;
+}
+
+export interface TaskItem {
+  id: string;
+  title: string;
+  /** ISO date the task is due ("YYYY-MM-DD"), or undefined for undated tasks. */
+  due?: string;
+  notes?: string;
+  /** Task list this belongs to, e.g. "My Tasks", "Shopping". */
+  list: string;
+}
+
+export interface TasksData {
+  configured: boolean;
+  tasks: TaskItem[];
+  authUrl?: string;
+  error?: string;
+}
+
+export interface PhotoItem {
+  id: string;
+  /** Absolute URL to the proxied image on the backend. */
+  url: string;
+}
+
+export interface PhotosData {
+  configured: boolean;
+  photos: PhotoItem[];
+  authUrl?: string;
+  error?: string;
+}
+
+/** Optional date range for the calendar detail view (day switcher). */
+export interface CalendarRange {
+  /** "YYYY-MM-DD" local start day. */
+  start: string;
+  /** Number of days to include. */
+  days: number;
+}
+
 type EventCallback = (e: DeviceEvent) => void;
 type StatusCallback = (s: ConnectionStatus) => void;
 
@@ -126,6 +187,44 @@ export class BackendClient {
       return (await res.json()) as QueueData;
     } catch {
       return { items: [], currentIndex: 0 };
+    }
+  }
+
+  async fetchCalendar(range?: CalendarRange): Promise<CalendarData> {
+    try {
+      const q = range ? `?start=${range.start}&days=${range.days}` : "";
+      const res = await fetch(`${this.url}/calendar${q}`, { cache: "no-store" });
+      if (!res.ok) return { configured: false, events: [] };
+      return (await res.json()) as CalendarData;
+    } catch {
+      return { configured: false, events: [] };
+    }
+  }
+
+  async fetchTasks(): Promise<TasksData> {
+    try {
+      const res = await fetch(`${this.url}/tasks`, { cache: "no-store" });
+      if (!res.ok) return { configured: false, tasks: [] };
+      return (await res.json()) as TasksData;
+    } catch {
+      return { configured: false, tasks: [] };
+    }
+  }
+
+  async fetchPhotos(): Promise<PhotosData> {
+    try {
+      const res = await fetch(`${this.url}/photos`, { cache: "no-store" });
+      if (!res.ok) return { configured: false, photos: [] };
+      const data = (await res.json()) as { configured: boolean; photos: { id: string }[]; authUrl?: string; error?: string };
+      return {
+        configured: data.configured,
+        authUrl: data.authUrl,
+        error: data.error,
+        // The backend returns bare ids; build absolute proxy URLs the <img> tags can load.
+        photos: (data.photos ?? []).map((p) => ({ id: p.id, url: `${this.url}/photos/img/${p.id}` })),
+      };
+    } catch {
+      return { configured: false, photos: [] };
     }
   }
 

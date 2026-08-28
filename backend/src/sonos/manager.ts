@@ -42,6 +42,16 @@ function extractSpeakerName(hubitatLabel: string): string {
     .trim();
 }
 
+/** Track metadata the backend owns for a Sonos device. `currentTrackName` is the title the
+ *  dashboard displays (it prefers currentTrackName over trackDescription); the backend must
+ *  emit it or Hubitat's stale title wins. */
+interface TrackMeta {
+  currentTrackName?: string;
+  trackDescription?: string;
+  currentArtistName?: string;
+  albumArtURI?: string;
+}
+
 export class SonosDeviceManager {
   private manager: SonosManager;
   // hubitatDeviceId -> entry
@@ -53,7 +63,9 @@ export class SonosDeviceManager {
   // hubitatId -> last known status (to propagate to new group members)
   private lastStatus = new Map<string, string>();
   // hubitatId -> last known track metadata
-  private lastMeta = new Map<string, { trackDescription?: string; currentArtistName?: string; albumArtURI?: string }>();
+  private lastMeta = new Map<string, TrackMeta>();
+  // hubitatId -> last known Sonos PlayMode (normalized), to gate repeat/shuffle emits
+  private lastPlayMode = new Map<string, string>();
   private emit: (event: BackendEvent) => void;
   private overrides: SpeakerOverride[];
   // Periodic timer that polls each playing coordinator's track position.
@@ -149,12 +161,73 @@ export class SonosDeviceManager {
     if (this.positionTimer) return;
     this.positionTimer = setInterval(() => {
       for (const [id] of this.speakers) {
-        // Followers share the coordinator's position; only poll coordinators that are playing.
+        // Followers share the coordinator's state; only reconcile coordinators.
         if (this.coordinatorIfFollower(id)) continue;
-        if (this.lastStatus.get(id) !== "playing") continue;
-        void this.pollPosition(id);
+        void this.reconcileTransportState(id);
       }
     }, 5000);
+  }
+
+  /**
+   * Actively poll one coordinator's real transport state each interval and reconcile it
+   * against the cached value. UPnP AVTransport events are unreliable — a PLAY, PAUSE, or
+   * STOP transition can be missed (more so after a speaker reboot or a music-service
+   * re-auth), which leaves an already-connected dashboard stuck showing the wrong play
+   * state until it reconnects. This self-corrects a missed transition in BOTH directions
+   * (stale "stopped" over real playback, and phantom "playing" over a real pause) within
+   * one interval. On a detected change we refresh full state (status + track + position),
+   * since the track metadata may also have gone stale; when already playing we just
+   * refresh position (the common case, kept cheap).
+   */
+  private async reconcileTransportState(coordinatorHubitatId: string): Promise<void> {
+    const device = this.speakers.get(coordinatorHubitatId)?.device;
+    if (!device) return;
+    try {
+      const [info, settings] = await Promise.all([
+        device.AVTransportService.GetTransportInfo({ InstanceID: 0 }),
+        device.AVTransportService.GetTransportSettings({ InstanceID: 0 }),
+      ]);
+      // Repeat/shuffle mode is also event-driven and can go stale — reconcile it too
+      // (emitPlayMode is change-gated, so this is a no-op unless it actually changed).
+      if (settings?.PlayMode) this.emitPlayMode(coordinatorHubitatId, String(settings.PlayMode));
+      const status = mapTransportState(String(info.CurrentTransportState ?? ""));
+      if (status && status !== this.lastStatus.get(coordinatorHubitatId)) {
+        await this.pollInitialState(device, coordinatorHubitatId);
+      } else if (status === "playing") {
+        await this.pollPosition(coordinatorHubitatId);
+      }
+    } catch {
+      // Transient — the next interval will retry.
+    }
+  }
+
+  /**
+   * Map a Sonos PlayMode (NORMAL / REPEAT_ALL / REPEAT_ONE / SHUFFLE / SHUFFLE_NOREPEAT /
+   * SHUFFLE_REPEAT_ONE) to the dashboard's shuffle/repeat attributes and emit them. Gated on
+   * the last value so periodic reconciles don't spam. Hubitat's own repeat/shuffle
+   * attributes freeze on a missed event, so the backend owns these for Sonos.
+   */
+  private emitPlayMode(hubitatId: string, playMode: string): void {
+    const pm = playMode.toUpperCase();
+    if (!pm || this.lastPlayMode.get(hubitatId) === pm) return;
+    this.lastPlayMode.set(hubitatId, pm);
+    const shuffle = pm.startsWith("SHUFFLE") ? "on" : "off";
+    const repeatAll = pm === "REPEAT_ALL" || pm === "SHUFFLE" ? "on" : "off";
+    const repeatOne = pm === "REPEAT_ONE" || pm === "SHUFFLE_REPEAT_ONE" ? "on" : "off";
+    // Emit to the coordinator and, since grouped speakers share a play mode, its followers.
+    const targets = [hubitatId];
+    for (const group of this.groups.values()) {
+      if (group.coordinatorHubitatId === hubitatId && group.memberHubitatIds.length > 1) {
+        for (const memberId of group.memberHubitatIds) {
+          if (memberId !== hubitatId) targets.push(memberId);
+        }
+      }
+    }
+    for (const id of targets) {
+      this.emit({ source: "DEVICE", deviceId: id, name: "currentShuffleMode", value: shuffle });
+      this.emit({ source: "DEVICE", deviceId: id, name: "currentRepeatAllMode", value: repeatAll });
+      this.emit({ source: "DEVICE", deviceId: id, name: "currentRepeatOneMode", value: repeatOne });
+    }
   }
 
   /** Poll one coordinator's GetPositionInfo and emit duration/position to it and its followers. */
@@ -165,9 +238,32 @@ export class SonosDeviceManager {
     try {
       const posInfo = await device.AVTransportService.GetPositionInfo({ InstanceID: 0 });
       this.emitPosition(coordinatorHubitatId, posInfo);
+      this.emitMetaFromPositionInfo(coordinatorHubitatId, posInfo);
     } catch {
       // Transient — the next interval will retry.
     }
+  }
+
+  /**
+   * Emit the current track's metadata from a GetPositionInfo result, change-gated on title.
+   * A queue track-advance (Next / auto-advance) keeps status = "playing", so the 5s reconcile
+   * only refreshes position — and if the AVTransport event carrying the new track was missed
+   * (events are unreliable), the title would otherwise stay frozen on the old track forever.
+   * GetPositionInfo already carries the live metadata, so parse it here and push it whenever
+   * the title has changed, self-correcting a missed track-advance within one interval.
+   */
+  private emitMetaFromPositionInfo(coordinatorHubitatId: string, posInfo: { TrackMetaData?: unknown }): void {
+    const meta = posInfo.TrackMetaData;
+    if (!meta || typeof meta !== "object") return;
+    const m = meta as { Title?: string; Artist?: string; AlbumArtUri?: string };
+    if (!m.Title) return;
+    // Gate on the title — unchanged means no track-advance was missed, so stay quiet.
+    if (this.lastMeta.get(coordinatorHubitatId)?.currentTrackName === m.Title) return;
+    const stored: TrackMeta = { currentTrackName: m.Title, trackDescription: m.Title };
+    if (m.Artist) stored.currentArtistName = m.Artist;
+    if (m.AlbumArtUri) stored.albumArtURI = String(m.AlbumArtUri);
+    this.emitMetaToDevice(coordinatorHubitatId, stored);
+    this.propagateMetaToFollowers(coordinatorHubitatId, stored);
   }
 
   /** Emit trackDuration + trackPosition (seconds) to a coordinator and all its followers. */
@@ -234,10 +330,20 @@ export class SonosDeviceManager {
       if (data.TransportState !== undefined) {
         this.emitStatus(hubitatId, mapTransportState(String(data.TransportState)));
       }
+      if (data.CurrentPlayMode !== undefined) {
+        this.emitPlayMode(hubitatId, String(data.CurrentPlayMode));
+      }
       if (data.CurrentTrackMetaData && typeof data.CurrentTrackMetaData === "object") {
         const meta = data.CurrentTrackMetaData as { Title?: string; Artist?: string; AlbumArtUri?: string };
-        const stored: { trackDescription?: string; currentArtistName?: string; albumArtURI?: string } = {};
-        if (meta.Title) { stored.trackDescription = meta.Title; this.emit({ source: "DEVICE", deviceId: hubitatId, name: "trackDescription", value: meta.Title }); }
+        const stored: TrackMeta = {};
+        if (meta.Title) {
+          // The dashboard shows the title from currentTrackName; emit both so a stale
+          // Hubitat currentTrackName can't win.
+          stored.currentTrackName = meta.Title;
+          stored.trackDescription = meta.Title;
+          this.emit({ source: "DEVICE", deviceId: hubitatId, name: "currentTrackName", value: meta.Title });
+          this.emit({ source: "DEVICE", deviceId: hubitatId, name: "trackDescription", value: meta.Title });
+        }
         if (meta.Artist) { stored.currentArtistName = meta.Artist; this.emit({ source: "DEVICE", deviceId: hubitatId, name: "currentArtistName", value: meta.Artist }); }
         if (meta.AlbumArtUri) { stored.albumArtURI = String(meta.AlbumArtUri); this.emit({ source: "DEVICE", deviceId: hubitatId, name: "albumArtURI", value: String(meta.AlbumArtUri) }); }
         if (Object.keys(stored).length > 0) {
@@ -284,19 +390,21 @@ export class SonosDeviceManager {
 
   private async pollInitialState(device: SonosDevice, hubitatId: string): Promise<void> {
     try {
-      const [info, posInfo] = await Promise.all([
+      const [info, posInfo, settings] = await Promise.all([
         device.AVTransportService.GetTransportInfo({ InstanceID: 0 }),
         device.AVTransportService.GetPositionInfo({ InstanceID: 0 }),
+        device.AVTransportService.GetTransportSettings({ InstanceID: 0 }),
       ]);
 
       this.emitStatus(hubitatId, mapTransportState(String(info.CurrentTransportState ?? "")));
       this.emitPosition(hubitatId, posInfo);
+      if (settings?.PlayMode) this.emitPlayMode(hubitatId, String(settings.PlayMode));
 
       const meta = posInfo.TrackMetaData;
       if (meta && typeof meta === "object") {
         const m = meta as { Title?: string; Artist?: string; AlbumArtUri?: string };
-        const stored: { trackDescription?: string; currentArtistName?: string; albumArtURI?: string } = {};
-        if (m.Title) stored.trackDescription = m.Title;
+        const stored: TrackMeta = {};
+        if (m.Title) { stored.currentTrackName = m.Title; stored.trackDescription = m.Title; }
         if (m.Artist) stored.currentArtistName = m.Artist;
         if (m.AlbumArtUri) stored.albumArtURI = String(m.AlbumArtUri);
         if (Object.keys(stored).length > 0) this.emitMetaToDevice(hubitatId, stored);
@@ -316,6 +424,19 @@ export class SonosDeviceManager {
     setTimeout(() => this.pollGroupTopology(), 4000);
   }
 
+  /**
+   * Re-poll a coordinator's track shortly after a track-changing command (Next / Previous /
+   * seek). The AVTransport event carrying the new track is unreliable, and the 5s reconcile
+   * would otherwise be the only recovery — so poll a couple of times to let Sonos load the
+   * new track's metadata, updating the dashboard promptly. `pollPosition` also emits the
+   * (change-gated) track metadata, so this refreshes title/artist/art as well as position.
+   */
+  scheduleTrackRefresh(hubitatId: string): void {
+    const coordinator = this.coordinatorIfFollower(hubitatId) ?? hubitatId;
+    setTimeout(() => void this.pollPosition(coordinator), 700);
+    setTimeout(() => void this.pollPosition(coordinator), 1500);
+  }
+
   /** Poll zone group topology once, after all speakers are registered in nameToId. */
   private async pollGroupTopology(): Promise<void> {
     const anyDevice = this.getAnyDevice();
@@ -331,7 +452,7 @@ export class SonosDeviceManager {
     }
   }
 
-  private propagateMetaToFollowers(coordinatorId: string, meta: { trackDescription?: string; currentArtistName?: string; albumArtURI?: string }): void {
+  private propagateMetaToFollowers(coordinatorId: string, meta: TrackMeta): void {
     for (const group of this.groups.values()) {
       if (group.coordinatorHubitatId === coordinatorId && group.memberHubitatIds.length > 1) {
         for (const memberId of group.memberHubitatIds) {
@@ -343,8 +464,9 @@ export class SonosDeviceManager {
     }
   }
 
-  private emitMetaToDevice(hubitatId: string, meta: { trackDescription?: string; currentArtistName?: string; albumArtURI?: string }): void {
+  private emitMetaToDevice(hubitatId: string, meta: TrackMeta): void {
     this.lastMeta.set(hubitatId, { ...this.lastMeta.get(hubitatId), ...meta });
+    if (meta.currentTrackName) this.emit({ source: "DEVICE", deviceId: hubitatId, name: "currentTrackName", value: meta.currentTrackName });
     if (meta.trackDescription) this.emit({ source: "DEVICE", deviceId: hubitatId, name: "trackDescription", value: meta.trackDescription });
     if (meta.currentArtistName) this.emit({ source: "DEVICE", deviceId: hubitatId, name: "currentArtistName", value: meta.currentArtistName });
     if (meta.albumArtURI) this.emit({ source: "DEVICE", deviceId: hubitatId, name: "albumArtURI", value: meta.albumArtURI });
@@ -378,8 +500,11 @@ export class SonosDeviceManager {
       const meta = posInfo.TrackMetaData;
       if (!meta || typeof meta !== "object") return;
       const m = meta as { Title?: string; Artist?: string; AlbumArtUri?: string };
-      const stored: { trackDescription?: string; currentArtistName?: string; albumArtURI?: string } = {};
-      if (m.Title) stored.trackDescription = m.Title;
+      const stored: TrackMeta = {};
+      if (m.Title) {
+        stored.currentTrackName = m.Title;
+        stored.trackDescription = m.Title;
+      }
       if (m.Artist) stored.currentArtistName = m.Artist;
       if (m.AlbumArtUri) stored.albumArtURI = String(m.AlbumArtUri);
       if (Object.keys(stored).length === 0) return;

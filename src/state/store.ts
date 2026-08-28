@@ -1,16 +1,28 @@
 import { create } from "zustand";
-import type { AppLink, AttrValue, ConnectionStatus, ContentItem, Device, DeviceEvent, HubClient, HouseModel } from "../model/types";
+import type { AppLink, AttrValue, ConnectionStatus, ContentItem, Device, DeviceEvent, HubClient, HouseModel, WeatherConfig } from "../model/types";
 import { DEFAULT_HOUSE } from "../model/house";
 import { deriveHouse } from "../model/deriveHouse";
 import { loadConfig } from "../api/config";
 import { DemoClient } from "../api/demo";
 import { DEMO_CONTENT } from "../data/demoContent";
 import { HubitatClient } from "../api/hubitat";
-import { BackendClient, type QueueData } from "../api/backend";
+import { BackendClient, type CalendarData, type CalendarRange, type PhotosData, type QueueData, type TasksData } from "../api/backend";
 import { HybridClient } from "../api/hybrid";
+import { DEMO_WEATHER_CONFIG } from "../api/weather";
 import { groupCommandTarget } from "../lib/sonos";
 
 const ROOM_KEY = "shc.defaultRoom";
+
+/** Which top-level view is showing: the non-room-specific Home overview, or a room's devices. */
+export type View = "home" | "room";
+
+function initialView(): View {
+  const params = new URLSearchParams(window.location.search);
+  const v = params.get("view");
+  if (v === "home" || v === "room") return v;
+  // A room deep-link (?room=) lands on that room; otherwise the Home overview is the default.
+  return params.get("room") ? "room" : "home";
+}
 
 function parseAllowedRooms(): string[] {
   const param = new URLSearchParams(window.location.search).get("rooms");
@@ -44,6 +56,10 @@ interface AppState {
   /** Seconds to wait between announcement repeats. */
   announcementRepeatDelay: number;
   currentRoom: string;
+  /** Top-level view: the Home overview or a room. Home is the default landing view. */
+  view: View;
+  /** Home-screen weather/air-quality location, or undefined when not configured. */
+  weatherConfig?: WeatherConfig;
   /** Room IDs the user is allowed to see. Empty = unrestricted. Set via ?rooms= URL param. */
   allowedRooms: string[];
   /** Device whose detail panel is open, or null. */
@@ -54,12 +70,19 @@ interface AppState {
   backendStatus?: ConnectionStatus;
   error?: string;
   init: () => Promise<void>;
+  setView: (view: View) => void;
   setRoom: (roomId: string) => void;
   setDefaultRoom: (roomId: string) => void;
   openDevice: (deviceId: string | null) => void;
   openFullscreen: (deviceId: string | null) => void;
   /** Fetch a Sonos device's current play queue + current-track index. Empty unless the backend is connected. */
   fetchQueue: (deviceId: string) => Promise<QueueData>;
+  /** Fetch the merged household calendar. Empty unless the backend is connected + configured. */
+  fetchCalendar: (range?: CalendarRange) => Promise<CalendarData>;
+  /** Fetch incomplete Google Tasks. Empty unless the backend is connected + configured. */
+  fetchTasks: () => Promise<TasksData>;
+  /** Fetch the family-photo slideshow images. Empty unless the backend is connected + configured. */
+  fetchPhotos: () => Promise<PhotosData>;
   sendCommand: (deviceId: string, command: string, arg?: string | number) => void;
 }
 
@@ -116,6 +139,8 @@ export const useStore = create<AppState>((set, get) => ({
   announcementRepeat: 1,
   announcementRepeatDelay: 4,
   currentRoom: "",
+  view: initialView(),
+  weatherConfig: undefined,
   allowedRooms: parseAllowedRooms(),
   openDeviceId: null,
   fullscreenDeviceId: null,
@@ -166,6 +191,8 @@ export const useStore = create<AppState>((set, get) => ({
       announcementPrefix: config?.announcementPrefix ?? "",
       announcementRepeat: config?.announcementRepeat ?? 1,
       announcementRepeatDelay: config?.announcementRepeatDelay ?? 4,
+      // Fall back to a demo location so the Home screen renders in demo/preview mode.
+      weatherConfig: config?.weather ?? (client.mode === "demo" ? DEMO_WEATHER_CONFIG : undefined),
     });
 
     try {
@@ -208,7 +235,7 @@ export const useStore = create<AppState>((set, get) => ({
     // Periodic resync also picks up newly integrated Hubitat devices automatically.
     // Attributes the backend owns for Sonos devices — Hubitat doesn't know about
     // ad-hoc groups and reports stale values for these.
-    const BACKEND_SONOS_ATTRS = new Set(["status", "trackDescription", "currentArtistName", "albumArtURI", "trackPosition", "trackDuration"]);
+    const BACKEND_SONOS_ATTRS = new Set(["status", "currentTrackName", "trackDescription", "currentArtistName", "albumArtURI", "trackPosition", "trackDuration", "currentShuffleMode", "currentRepeatAllMode", "currentRepeatOneMode"]);
 
     if (config?.pollIntervalMs && client.mode === "live") {
       setInterval(async () => {
@@ -243,10 +270,13 @@ export const useStore = create<AppState>((set, get) => ({
     }
   },
 
+  setView: (view) => set({ view }),
+
   setRoom: (roomId) => {
     const { allowedRooms } = get();
     if (allowedRooms.length && !allowedRooms.includes(roomId)) return;
-    set({ currentRoom: roomId });
+    // Selecting a room always leaves the Home overview.
+    set({ currentRoom: roomId, view: "room" });
   },
 
   setDefaultRoom: (roomId) => {
@@ -260,6 +290,15 @@ export const useStore = create<AppState>((set, get) => ({
 
   fetchQueue: (deviceId) =>
     backendClient ? backendClient.fetchQueue(deviceId) : Promise.resolve({ items: [], currentIndex: 0 }),
+
+  fetchCalendar: (range) =>
+    backendClient ? backendClient.fetchCalendar(range) : Promise.resolve({ configured: false, events: [] }),
+
+  fetchTasks: () =>
+    backendClient ? backendClient.fetchTasks() : Promise.resolve({ configured: false, tasks: [] }),
+
+  fetchPhotos: () =>
+    backendClient ? backendClient.fetchPhotos() : Promise.resolve({ configured: false, photos: [] }),
 
   sendCommand: (deviceId, command, arg) => {
     // Optimistic update so the UI responds instantly; events reconcile the truth.

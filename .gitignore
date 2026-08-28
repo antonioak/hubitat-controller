@@ -12,8 +12,10 @@ public/shc-config.json
 shc-config.json
 house.json
 
-# Backend runtime config (contains speaker IPs)
+# Backend runtime config (contains speaker IPs + Google OAuth client secret)
 backend/backend-config.json
+# OAuth refresh token for the household Google account — written by the OAuth callback
+backend/google-token.json
 backend/dist
 
 # Staged dashboard bundle + its runtime config (config contains the Maker API token)

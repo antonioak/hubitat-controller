@@ -52,6 +52,16 @@ export function devicesRouter(manager: SonosDeviceManager): Router {
       if (command === "joinGroup" || command === "leaveGroup") {
         manager.scheduleTopologyRefresh();
       }
+      // Track-changing commands land on a new track whose AVTransport event may be missed —
+      // poll the coordinator shortly after so the dashboard's title/art update promptly.
+      if (
+        command === "nextTrack" ||
+        command === "previousTrack" ||
+        command === "restartTrack" ||
+        command === "setTrack"
+      ) {
+        manager.scheduleTrackRefresh(id);
+      }
       res.json({ ok: true });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);

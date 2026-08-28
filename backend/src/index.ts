@@ -6,6 +6,11 @@ import { SonosDeviceManager } from "./sonos/manager";
 import { Broadcaster } from "./ws/broadcaster";
 import { devicesRouter } from "./api/devices";
 import { contentRouter } from "./api/content";
+import { googleRouter, type GoogleServices } from "./api/google";
+import { GoogleAuth, SCOPES } from "./google/auth";
+import { CalendarService } from "./google/calendar";
+import { TasksService } from "./google/tasks";
+import { PhotosService } from "./google/photos";
 
 async function main() {
   const config = loadConfig();
@@ -36,9 +41,14 @@ async function main() {
   });
 
   // REST routes
+  // Optional Google integration (calendar + tasks + Drive photos) for the Home screen. All routes
+  // report "not configured" when the google block is absent, so the dashboard just shows placeholders.
+  const google: GoogleServices = buildGoogleServices(config);
+
   app.get("/health", (_req, res) => res.json({ ok: true, speakers: sonosManager.deviceCount }));
   app.use("/devices", devicesRouter(sonosManager));
   app.use("/content", contentRouter(sonosManager));
+  app.use(googleRouter(google));
 
   // Optionally host the dashboard itself. `npm run build:minipc` (in the repo root) stages
   // dashboard.html + shc-config.json into backend/public, letting the mini-PC serve the dashboard
@@ -51,6 +61,29 @@ async function main() {
     console.log(`[server] listening on http://localhost:${config.port}`);
     console.log(`[server] WebSocket at ws://localhost:${config.port}/events`);
   });
+}
+
+function buildGoogleServices(config: Awaited<ReturnType<typeof loadConfig>>): GoogleServices {
+  const g = config.google;
+  if (!g) return {};
+
+  // Request only the scopes the configured features need, to keep the consent screen minimal.
+  const scopes: string[] = [SCOPES.calendar];
+  if (g.tasks?.enabled) scopes.push(SCOPES.tasks);
+  if (g.photos?.driveFolderId) scopes.push(SCOPES.drive);
+
+  const auth = new GoogleAuth(g, scopes);
+  const services: GoogleServices = {
+    auth,
+    calendar: new CalendarService(auth, g.calendar ?? {}),
+    tasks: g.tasks?.enabled ? new TasksService(auth) : undefined,
+    photos: g.photos?.driveFolderId ? new PhotosService(auth, g.photos.driveFolderId) : undefined,
+  };
+  console.log(
+    `[google] configured (calendar${services.tasks ? " + tasks" : ""}${services.photos ? " + photos" : ""})` +
+      (auth.hasToken() ? "" : " — awaiting one-time authorization at /google/auth"),
+  );
+  return services;
 }
 
 main().catch((err) => {

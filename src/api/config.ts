@@ -2,7 +2,7 @@
 // startup from shc-config.json sitting next to the app (e.g. on the hub at /local/). If the
 // file is missing or incomplete, the app falls back to demo mode.
 
-import type { AppLink, ContentItem } from "../model/types";
+import type { AppLink, ContentItem, WeatherConfig } from "../model/types";
 
 export interface AppConfig {
   appId: string;
@@ -28,6 +28,26 @@ export interface AppConfig {
   /** Optional URL of the mini-PC backend (e.g. "http://<backend-ip>:3001"). When set, the
    *  dashboard connects to the backend for Sonos commands and real-time state. */
   backendUrl?: string;
+  /** Optional Home-screen weather + air-quality location. Absent = the Home screen shows a
+   *  "configure your location" prompt instead of a forecast. */
+  weather?: WeatherConfig;
+}
+
+function parseWeather(raw: unknown): WeatherConfig | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const w = raw as Record<string, unknown>;
+  const lat = Number(w.latitude);
+  const lon = Number(w.longitude);
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return undefined;
+  const units = w.units === "metric" ? "metric" : "imperial";
+  const aqiStandard = w.aqiStandard === "us" || w.aqiStandard === "european" ? w.aqiStandard : undefined;
+  return {
+    latitude: lat,
+    longitude: lon,
+    locationName: typeof w.locationName === "string" ? w.locationName : undefined,
+    units,
+    aqiStandard,
+  };
 }
 
 function parseAppLinks(raw: unknown): AppLink[] {
@@ -71,6 +91,7 @@ export async function loadConfig(): Promise<LoadedConfig> {
       announcementRepeat: raw.announcementRepeat ?? 1,
       announcementRepeatDelay: raw.announcementRepeatDelay ?? 4,
       backendUrl: typeof raw.backendUrl === "string" ? raw.backendUrl.replace(/\/$/, "") : undefined,
+      weather: parseWeather(raw.weather),
     };
     return { mode: "live", config };
   } catch {

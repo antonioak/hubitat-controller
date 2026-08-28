@@ -241,6 +241,83 @@ once in the folder first (needs the same Node major version).
   HTTP on the LAN and the token is still browser-fetched, so don't expose the backend directly to
   the internet — go through the overlay network.
 
+### 8. Connect the household Google account (optional)
+
+The Home screen's **Day at a Glance** agenda (merged calendars + Google Tasks) and the **rotating
+family photo** slideshow both read from one household Google account. The dashboard is static and
+Google sends no CORS headers, so the backend proxies everything: it holds a single read-only OAuth
+refresh token and serves the merged agenda at `/calendar`, tasks at `/tasks`, and photos at
+`/photos`. Without this block the cards just show "Household calendar isn't connected yet" / "Add a
+Drive photo folder…" — everything else works.
+
+One OAuth client covers all three features. You only grant the scopes for the features you enable:
+Calendar is always requested; **Tasks** and **Drive** (photos) are added only when you turn them on
+in the config, so the consent screen asks for exactly what you use.
+
+**a. Create a Google OAuth client** (one time, free — [Google Cloud Console](https://console.cloud.google.com/)):
+
+1. Create (or pick) a project while signed in as the **household** Google account.
+2. **APIs & Services → Library →** enable the APIs for the features you want:
+   - **Google Calendar API** — always (the agenda).
+   - **Google Tasks API** — for the "Due today" / to-do items on the agenda.
+   - **Google Drive API** — for the family-photo slideshow.
+3. **APIs & Services → OAuth consent screen:** User type **External**, fill the app name/support email,
+   and add the household account as a **Test user** (a test-user app never needs Google verification
+   for personal use). Add the scopes matching the APIs you enabled:
+   - `.../auth/calendar.readonly`
+   - `.../auth/tasks.readonly` (if using Tasks)
+   - `.../auth/drive.readonly` (if using photos)
+4. **APIs & Services → Credentials → Create credentials → OAuth client ID → Web application.**
+   Under **Authorized redirect URIs** add exactly:
+   `http://localhost:3001/google/oauth/callback`
+   Copy the **Client ID** and **Client secret**.
+
+> **Why `localhost` and not the mini-PC's IP?** Google only accepts `http://` redirect URIs on
+> `localhost`; a LAN IP would need HTTPS. So run the one-time authorization *from the mini-PC's own
+> browser*, or from your laptop over an SSH tunnel:
+> ```bash
+> ssh -L 3001:localhost:3001 <you>@<backend-ip>
+> ```
+> then open `http://localhost:3001/google/auth` on the laptop. After this one-time step the token
+> is stored on the mini-PC and normal LAN access to the dashboard works.
+
+**b. Add the credentials to `backend-config.json`** on the mini-PC (alongside `port`/`sonos`):
+
+```jsonc
+"google": {
+  "clientId": "…apps.googleusercontent.com",
+  "clientSecret": "…",
+  "redirectUri": "http://localhost:3001/google/oauth/callback",
+  "calendar": {
+    "calendarIds": [],   // [] or omit = every calendar the account subscribes to
+    "daysAhead": 7
+  },
+  "tasks": { "enabled": true },              // omit or set false to skip Tasks
+  "photos": { "driveFolderId": "<folder-id>" }  // omit to skip the photo slideshow
+}
+```
+
+- **`calendar.calendarIds: []`** (or omit) = every calendar selected in the account's Google Calendar.
+  To limit it, list specific IDs (each calendar's *Settings → Integrate calendar → Calendar ID*).
+- **`tasks.enabled`** defaults on when the `tasks` block is present; set `false` (or omit the block)
+  to leave the Tasks scope unrequested.
+- **`photos.driveFolderId`** — the ID from the Drive folder's URL
+  (`https://drive.google.com/drive/folders/<folder-id>`). Share the folder with the household account
+  (or use one it owns) and drop image files in it; the slideshow shuffles through them. Omit the
+  `photos` block to leave the Drive scope unrequested.
+- The client secret lives only in this git-ignored file — never commit it.
+
+**c. Authorize once.** Restart the backend, then visit **`/google/auth`** (on the mini-PC, or via the
+SSH tunnel above). Sign in as the household account, grant the requested read-only access, and you'll
+see "Connected ✓". The refresh token is written to git-ignored `backend/google-token.json`; the
+agenda, tasks, and photos appear on the dashboard within a few minutes.
+
+- **Re-check status:** `http://<backend-ip>:3001/calendar` → `{"configured":true,"events":[…]}`
+  (likewise `/tasks` and `/photos`).
+- **Re-authorize** (revoked access, changed account, or newly added scope): delete
+  `google-token.json` and repeat step c. Adding a feature later (e.g. turning on photos) means a new
+  scope, so you must re-authorize to grant it.
+
 ### Updating later
 
 Re-run `npm run build:deploy` on the build machine and re-copy `deploy/backend/` to the mini-PC

@@ -23,6 +23,7 @@ export function Topbar() {
   const house = useStore((s) => s.house);
   const devices = useStore((s) => s.devices);
   const currentRoom = useStore((s) => s.currentRoom);
+  const view = useStore((s) => s.view);
   const status = useStore((s) => s.status);
   const backendStatus = useStore((s) => s.backendStatus);
   const time = useClock();
@@ -35,13 +36,17 @@ export function Topbar() {
   const inRoom = devicesByRoom(house, Object.values(devices)).get(currentRoom) ?? [];
   const activeCount = inRoom.filter((d) => isActive(d)).length;
 
+  const isHome = view === "home";
+  const title = isHome ? house.homeName : roomName;
+  const subtitle = isHome
+    ? new Date().toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" })
+    : `${inRoom.length} ${inRoom.length === 1 ? "device" : "devices"} · ${activeCount} active`;
+
   return (
     <header className="topbar">
       <div>
-        <h1>{roomName}</h1>
-        <div className="sub">
-          {inRoom.length} {inRoom.length === 1 ? "device" : "devices"} · {activeCount} active
-        </div>
+        <h1>{title}</h1>
+        <div className="sub">{subtitle}</div>
       </div>
       <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
         <span style={{ fontSize: 19, fontWeight: 500 }}>{time}</span>

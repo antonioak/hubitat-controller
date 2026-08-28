@@ -52,7 +52,7 @@ export class HybridClient implements HubClient {
     // Drop Hubitat playback-state events for Sonos devices when the backend is connected:
     // Hubitat's driver doesn't know about ad-hoc groups formed via the local Sonos API and
     // would report followers as "stopped", overwriting the backend's correct status.
-    const BACKEND_OWNED_ATTRS = new Set(["status", "trackDescription", "currentArtistName", "albumArtURI", "trackPosition", "trackDuration"]);
+    const BACKEND_OWNED_ATTRS = new Set(["status", "currentTrackName", "trackDescription", "currentArtistName", "albumArtURI", "trackPosition", "trackDuration", "currentShuffleMode", "currentRepeatAllMode", "currentRepeatOneMode"]);
     const filteredEvent = (e: DeviceEvent) => {
       if (sonosIds.has(e.deviceId) && this.backend.connected && BACKEND_OWNED_ATTRS.has(e.name)) return;
       onEvent(e);

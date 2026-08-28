@@ -82,6 +82,22 @@ export interface Favorite {
 }
 
 /**
+ * Location + unit settings for the Home screen's weather + air-quality forecast. Supplied via
+ * runtime config (shc-config.json). No API key is needed — data comes from the keyless,
+ * CORS-enabled Open-Meteo API, fetched directly from the browser.
+ */
+export interface WeatherConfig {
+  latitude: number;
+  longitude: number;
+  /** Display label, e.g. "Home" or a city name. Falls back to a lat/lon string when omitted. */
+  locationName?: string;
+  /** Temperature/wind units. "imperial" = °F/mph, "metric" = °C/km·h. Defaults to imperial. */
+  units?: "imperial" | "metric";
+  /** Air-quality index scale. Defaults to "us" for imperial, "european" for metric. */
+  aqiStandard?: "us" | "european";
+}
+
+/**
  * A deep-link entry for kicking out to a native or web app from the device detail panel.
  * `match` is compared case-insensitively against the device's type string.
  */
