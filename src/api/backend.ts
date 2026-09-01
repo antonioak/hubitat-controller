@@ -67,7 +67,6 @@ export interface PhotoItem {
 export interface PhotosData {
   configured: boolean;
   photos: PhotoItem[];
-  authUrl?: string;
   error?: string;
 }
 
@@ -215,10 +214,9 @@ export class BackendClient {
     try {
       const res = await fetch(`${this.url}/photos`, { cache: "no-store" });
       if (!res.ok) return { configured: false, photos: [] };
-      const data = (await res.json()) as { configured: boolean; photos: { id: string }[]; authUrl?: string; error?: string };
+      const data = (await res.json()) as { configured: boolean; photos: { id: string }[]; error?: string };
       return {
         configured: data.configured,
-        authUrl: data.authUrl,
         error: data.error,
         // The backend returns bare ids; build absolute proxy URLs the <img> tags can load.
         photos: (data.photos ?? []).map((p) => ({ id: p.id, url: `${this.url}/photos/img/${p.id}` })),

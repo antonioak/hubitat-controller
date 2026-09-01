@@ -17,6 +17,8 @@ backend/backend-config.json
 # OAuth refresh token for the household Google account — written by the OAuth callback
 backend/google-token.json
 backend/dist
+# Local family-photo slideshow folder (personal photos — never commit)
+backend/photos/
 
 # Staged dashboard bundle + its runtime config (config contains the Maker API token)
 backend/public/dashboard.html

@@ -7,10 +7,11 @@ import { Broadcaster } from "./ws/broadcaster";
 import { devicesRouter } from "./api/devices";
 import { contentRouter } from "./api/content";
 import { googleRouter, type GoogleServices } from "./api/google";
+import { photosRouter } from "./api/photos";
 import { GoogleAuth, SCOPES } from "./google/auth";
 import { CalendarService } from "./google/calendar";
 import { TasksService } from "./google/tasks";
-import { PhotosService } from "./google/photos";
+import { LocalPhotosService } from "./photos/local";
 
 async function main() {
   const config = loadConfig();
@@ -41,14 +42,23 @@ async function main() {
   });
 
   // REST routes
-  // Optional Google integration (calendar + tasks + Drive photos) for the Home screen. All routes
-  // report "not configured" when the google block is absent, so the dashboard just shows placeholders.
+  // Optional Google integration (calendar + tasks) for the Home screen. All routes report
+  // "not configured" when the google block is absent, so the dashboard just shows placeholders.
   const google: GoogleServices = buildGoogleServices(config);
+
+  // Family-photo slideshow: plain image files in a local folder on the mini-PC (no Google).
+  const photos = new LocalPhotosService(config.photos.dir);
+  console.log(
+    photos.isConfigured()
+      ? `[photos] serving from ${config.photos.dir}`
+      : `[photos] folder not found (${config.photos.dir}) — card shows a placeholder until images are added`,
+  );
 
   app.get("/health", (_req, res) => res.json({ ok: true, speakers: sonosManager.deviceCount }));
   app.use("/devices", devicesRouter(sonosManager));
   app.use("/content", contentRouter(sonosManager));
   app.use(googleRouter(google));
+  app.use(photosRouter(photos));
 
   // Optionally host the dashboard itself. `npm run build:minipc` (in the repo root) stages
   // dashboard.html + shc-config.json into backend/public, letting the mini-PC serve the dashboard
@@ -70,17 +80,15 @@ function buildGoogleServices(config: Awaited<ReturnType<typeof loadConfig>>): Go
   // Request only the scopes the configured features need, to keep the consent screen minimal.
   const scopes: string[] = [SCOPES.calendar];
   if (g.tasks?.enabled) scopes.push(SCOPES.tasks);
-  if (g.photos?.driveFolderId) scopes.push(SCOPES.drive);
 
   const auth = new GoogleAuth(g, scopes);
   const services: GoogleServices = {
     auth,
     calendar: new CalendarService(auth, g.calendar ?? {}),
     tasks: g.tasks?.enabled ? new TasksService(auth) : undefined,
-    photos: g.photos?.driveFolderId ? new PhotosService(auth, g.photos.driveFolderId) : undefined,
   };
   console.log(
-    `[google] configured (calendar${services.tasks ? " + tasks" : ""}${services.photos ? " + photos" : ""})` +
+    `[google] configured (calendar${services.tasks ? " + tasks" : ""})` +
       (auth.hasToken() ? "" : " — awaiting one-time authorization at /google/auth"),
   );
   return services;

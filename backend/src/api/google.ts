@@ -4,23 +4,20 @@
 //   GET /google/oauth/callback  → Google redirects here with ?code=…; we store the refresh token
 //   GET /calendar               → agenda events (?start=YYYY-MM-DD & ?days=N for the detail view)
 //   GET /tasks                  → incomplete tasks across all task lists
-//   GET /photos                 → list of slideshow image ids
-//   GET /photos/img/:id         → proxied image bytes
 //
 // Every data route degrades cleanly: not configured → {configured:false}; configured but not yet
 // authorized → {configured:false, authUrl}; so the dashboard shows a placeholder, never an error.
+// (Photos are no longer here — they're local files served by photosRouter, no Google involved.)
 
 import { Router } from "express";
 import type { GoogleAuth } from "../google/auth";
 import type { CalendarService, CalendarEvent } from "../google/calendar";
 import type { TasksService, TaskItem } from "../google/tasks";
-import type { PhotosService } from "../google/photos";
 
 export interface GoogleServices {
   auth?: GoogleAuth;
   calendar?: CalendarService;
   tasks?: TasksService;
-  photos?: PhotosService;
 }
 
 export function googleRouter(svc: GoogleServices): Router {
@@ -60,6 +57,8 @@ export function googleRouter(svc: GoogleServices): Router {
       res.json({ configured: true, events });
     } catch (err) {
       console.error("[calendar] list failed:", err);
+      // If the refresh token was just rejected, prompt a reconnect rather than a silent empty day.
+      if (auth && !auth.hasToken()) return res.json({ configured: false, authUrl: auth.getAuthUrl(), events: [] });
       res.json({ configured: true, events: [], error: "Could not load calendar." });
     }
   });
@@ -75,36 +74,8 @@ export function googleRouter(svc: GoogleServices): Router {
       res.json({ configured: true, tasks });
     } catch (err) {
       console.error("[tasks] list failed:", err);
+      if (auth && !auth.hasToken()) return res.json({ configured: false, authUrl: auth.getAuthUrl(), tasks: [] });
       res.json({ configured: true, tasks: [], error: "Could not load tasks." });
-    }
-  });
-
-  // ---- Photos ----
-
-  router.get("/photos", async (_req, res) => {
-    const gate = notReady(auth);
-    if (gate) return res.json({ ...gate, photos: [] });
-    if (!svc.photos) return res.json({ configured: false, photos: [] });
-    try {
-      const list = await svc.photos.listPhotos();
-      res.json({ configured: true, photos: list.map((p) => ({ id: p.id, name: p.name })) });
-    } catch (err) {
-      console.error("[photos] list failed:", err);
-      res.json({ configured: true, photos: [], error: "Could not load photos." });
-    }
-  });
-
-  router.get("/photos/img/:id", async (req, res) => {
-    if (!svc.photos || !auth?.hasToken()) return res.sendStatus(404);
-    try {
-      const img = await svc.photos.getPhoto(req.params.id);
-      if (!img) return res.sendStatus(404);
-      res.setHeader("Content-Type", img.contentType);
-      res.setHeader("Cache-Control", "public, max-age=3600");
-      res.send(Buffer.from(img.body));
-    } catch (err) {
-      console.error("[photos] proxy failed:", err);
-      res.sendStatus(502);
     }
   });
 

@@ -667,6 +667,34 @@ button {
   background: rgba(0, 0, 0, 0.4);
   backdrop-filter: blur(4px);
 }
+.photo-nav {
+  position: absolute;
+  bottom: 12px;
+  right: 12px;
+  display: flex;
+  gap: 8px;
+}
+.photo-nav-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  border-radius: 999px;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.5);
+  backdrop-filter: blur(4px);
+  cursor: pointer;
+  transition: background 0.15s ease, transform 0.1s ease;
+}
+.photo-nav-btn:hover {
+  background: rgba(0, 0, 0, 0.68);
+}
+.photo-nav-btn:active {
+  transform: scale(0.92);
+}
 .photo-empty {
   position: absolute;
   inset: 0;

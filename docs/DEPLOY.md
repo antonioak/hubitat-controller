@@ -243,16 +243,16 @@ once in the folder first (needs the same Node major version).
 
 ### 8. Connect the household Google account (optional)
 
-The Home screen's **Day at a Glance** agenda (merged calendars + Google Tasks) and the **rotating
-family photo** slideshow both read from one household Google account. The dashboard is static and
-Google sends no CORS headers, so the backend proxies everything: it holds a single read-only OAuth
-refresh token and serves the merged agenda at `/calendar`, tasks at `/tasks`, and photos at
-`/photos`. Without this block the cards just show "Household calendar isn't connected yet" / "Add a
-Drive photo folder…" — everything else works.
+The Home screen's **Day at a Glance** agenda (merged calendars + Google Tasks) reads from one
+household Google account. The dashboard is static and Google sends no CORS headers, so the backend
+proxies everything: it holds a single read-only OAuth refresh token and serves the merged agenda at
+`/calendar` and tasks at `/tasks`. Without this block the card just shows "Household calendar isn't
+connected yet" — everything else works. (The **family photo** slideshow is separate and needs no
+Google account — see step 9.)
 
-One OAuth client covers all three features. You only grant the scopes for the features you enable:
-Calendar is always requested; **Tasks** and **Drive** (photos) are added only when you turn them on
-in the config, so the consent screen asks for exactly what you use.
+One OAuth client covers both features. You only grant the scopes for the features you enable:
+Calendar is always requested; **Tasks** is added only when you turn it on in the config, so the
+consent screen asks for exactly what you use — and only *sensitive* scopes, no *restricted* ones.
 
 **a. Create a Google OAuth client** (one time, free — [Google Cloud Console](https://console.cloud.google.com/)):
 
@@ -260,13 +260,10 @@ in the config, so the consent screen asks for exactly what you use.
 2. **APIs & Services → Library →** enable the APIs for the features you want:
    - **Google Calendar API** — always (the agenda).
    - **Google Tasks API** — for the "Due today" / to-do items on the agenda.
-   - **Google Drive API** — for the family-photo slideshow.
 3. **APIs & Services → OAuth consent screen:** User type **External**, fill the app name/support email,
-   and add the household account as a **Test user** (a test-user app never needs Google verification
-   for personal use). Add the scopes matching the APIs you enabled:
+   and add the household account as a **Test user**. Add the scopes matching the APIs you enabled:
    - `.../auth/calendar.readonly`
    - `.../auth/tasks.readonly` (if using Tasks)
-   - `.../auth/drive.readonly` (if using photos)
 4. **APIs & Services → Credentials → Create credentials → OAuth client ID → Web application.**
    Under **Authorized redirect URIs** add exactly:
    `http://localhost:3001/google/oauth/callback`
@@ -292,8 +289,7 @@ in the config, so the consent screen asks for exactly what you use.
     "calendarIds": [],   // [] or omit = every calendar the account subscribes to
     "daysAhead": 7
   },
-  "tasks": { "enabled": true },              // omit or set false to skip Tasks
-  "photos": { "driveFolderId": "<folder-id>" }  // omit to skip the photo slideshow
+  "tasks": { "enabled": true }               // omit or set false to skip Tasks
 }
 ```
 
@@ -301,25 +297,53 @@ in the config, so the consent screen asks for exactly what you use.
   To limit it, list specific IDs (each calendar's *Settings → Integrate calendar → Calendar ID*).
 - **`tasks.enabled`** defaults on when the `tasks` block is present; set `false` (or omit the block)
   to leave the Tasks scope unrequested.
-- **`photos.driveFolderId`** — the ID from the Drive folder's URL
-  (`https://drive.google.com/drive/folders/<folder-id>`). Share the folder with the household account
-  (or use one it owns) and drop image files in it; the slideshow shuffles through them. Omit the
-  `photos` block to leave the Drive scope unrequested.
 - The client secret lives only in this git-ignored file — never commit it.
 
 **c. Authorize once.** Restart the backend, then visit **`/google/auth`** (on the mini-PC, or via the
 SSH tunnel above). Sign in as the household account, grant the requested read-only access, and you'll
 see "Connected ✓". The refresh token is written to git-ignored `backend/google-token.json`; the
-agenda, tasks, and photos appear on the dashboard within a few minutes.
+agenda and tasks appear on the dashboard within a few minutes.
 
 - **Re-check status:** `http://<backend-ip>:3001/calendar` → `{"configured":true,"events":[…]}`
-  (likewise `/tasks` and `/photos`).
+  (likewise `/tasks`).
 - **Re-authorize** (revoked access, changed account, or newly added scope): delete
-  `google-token.json` and repeat step c. Adding a feature later (e.g. turning on photos) means a new
-  scope, so you must re-authorize to grant it.
+  `google-token.json` and repeat step c.
+
+> **⚠️ Test-user apps expire the token every 7 days.** While the OAuth consent screen is in
+> **"Testing"** publishing status, Google expires the refresh token after 7 days — the agenda and
+> tasks silently go empty and `/calendar` returns `{"configured":true,"events":[],"error":…}`. To
+> stop that you'd **Publish** the app to production, but production with sensitive scopes routes into
+> Google's verification. Since photos no longer need the *restricted* Drive scope, the remaining
+> Calendar/Tasks are only *sensitive* and easier to publish — or just re-authorize (step c) when the
+> cards go blank. (Workspace accounts can instead set the consent screen to **Internal**: no expiry,
+> no verification.)
+
+### 9. Family photo slideshow (local folder, optional)
+
+The rotating photo on the Home screen is served from a **plain folder of images on the mini-PC** — no
+Google account, no cloud, no token that can expire. The backend lists the folder and serves the
+bytes at `/photos`; the dashboard shows one photo per day (shuffled, stable across reloads).
+
+1. Put your pictures in a folder on the mini-PC. By default the backend looks in a **`photos/`
+   folder beside the bundle** (a sibling of `dist/` and `public/`), i.e. `deploy/backend/photos/`.
+   To keep photos outside the deploy folder so redeploys never disturb them, point `dir` at an
+   absolute path instead:
+   ```jsonc
+   "photos": { "dir": "C:\\shc-photos" }   // absolute path (recommended), or "photos" (relative to the bundle)
+   ```
+   This is a **top-level** block in `backend-config.json`, a sibling of `google` — not inside it.
+2. Use **web-renderable formats: JPG, PNG, GIF, WebP, or AVIF.** HEIC/HEIF (the iPhone default),
+   TIFF, and BMP are skipped — browsers can't display them, so convert those to JPG first.
+3. No restart needed to add/remove pictures — the listing refreshes within ~1 minute (and the
+   dashboard picks a new photo at local midnight).
+4. **Check status:** `http://<backend-ip>:3001/photos` → `{"configured":true,"photos":[…]}`.
+   `configured:false` means the folder doesn't exist yet; an empty `photos` array means it's there
+   but holds no renderable images.
 
 ### Updating later
 
 Re-run `npm run build:deploy` on the build machine and re-copy `deploy/backend/` to the mini-PC
 (the bundler skips the `node_modules` copy when deps haven't changed, so rebuilds are fast), then
-restart the service. Dashboard-only changes just need the refreshed `public/dashboard.html`.
+restart the service. Dashboard-only changes just need the refreshed `public/dashboard.html`. The
+`photos/` folder isn't part of the bundle, so re-copying `deploy/backend/` won't touch your pictures
+— unless you keep them *inside* it; an absolute `dir` avoids that entirely.

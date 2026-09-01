@@ -28,11 +28,6 @@ export interface GoogleConfig {
   tasks?: {
     enabled?: boolean;
   };
-  /** Rotating family-photo slideshow, sourced from a Drive folder. Off unless a folder is set. */
-  photos?: {
-    /** ID of the Drive folder holding the photos (from the folder's URL). */
-    driveFolderId?: string;
-  };
 }
 
 export interface BackendConfig {
@@ -42,16 +37,19 @@ export interface BackendConfig {
     discovery: "auto" | "manual";
     speakers: SpeakerOverride[];
   };
-  /** Optional Google integration (calendar + tasks + Drive photos). Absent = all off. */
+  /** Optional Google integration (calendar + tasks). Absent = all off. */
   google?: GoogleConfig;
+  /** Local family-photo slideshow folder on the mini-PC. `dir` is always resolved to an absolute path. */
+  photos: { dir: string };
 }
 
 const CONFIG_PATH = path.join(__dirname, "..", "backend-config.json");
+const BACKEND_ROOT = path.join(__dirname, "..");
 
 export function loadConfig(): BackendConfig {
   if (!fs.existsSync(CONFIG_PATH)) {
     console.warn(`[config] backend-config.json not found — using defaults. Copy backend-config.example.json to get started.`);
-    return { port: 3001, sonos: { discovery: "auto", speakers: [] } };
+    return { port: 3001, sonos: { discovery: "auto", speakers: [] }, photos: { dir: resolvePhotosDir(undefined) } };
   }
   const raw = JSON.parse(fs.readFileSync(CONFIG_PATH, "utf8")) as Partial<BackendConfig>;
   return {
@@ -61,7 +59,20 @@ export function loadConfig(): BackendConfig {
       speakers: raw.sonos?.speakers ?? [],
     },
     google: parseGoogle(raw.google),
+    photos: { dir: resolvePhotosDir(raw.photos) },
   };
+}
+
+/**
+ * Where the family photos live. Defaults to `photos/` beside the bundle (a sibling of dist/ and
+ * public/), so dropping images there is turnkey. A configured `dir` may be absolute (recommended on
+ * the mini-PC, so photos live outside the deploy folder and survive redeploys) or relative to the
+ * backend root.
+ */
+function resolvePhotosDir(raw: { dir?: string } | undefined): string {
+  const d = raw?.dir;
+  if (!d) return path.join(BACKEND_ROOT, "photos");
+  return path.isAbsolute(d) ? d : path.join(BACKEND_ROOT, d);
 }
 
 function parseGoogle(raw: Partial<GoogleConfig> | undefined): GoogleConfig | undefined {
@@ -81,6 +92,5 @@ function parseGoogle(raw: Partial<GoogleConfig> | undefined): GoogleConfig | und
         typeof raw.calendar?.daysAhead === "number" && raw.calendar!.daysAhead > 0 ? raw.calendar!.daysAhead : 7,
     },
     tasks: { enabled: raw.tasks?.enabled !== false },
-    photos: raw.photos?.driveFolderId ? { driveFolderId: raw.photos.driveFolderId } : undefined,
   };
 }

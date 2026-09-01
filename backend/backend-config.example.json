@@ -14,9 +14,9 @@
     },
     "tasks": {
       "enabled": true
-    },
-    "photos": {
-      "driveFolderId": "YOUR_DRIVE_FOLDER_ID"
     }
+  },
+  "photos": {
+    "dir": "photos"
   }
 }

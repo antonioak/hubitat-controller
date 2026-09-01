@@ -157,8 +157,12 @@ function PhotoCard({ state }: { state: PollState<PhotosData> }) {
   // new day). No timers — robust across reloads/sleep on a wall tablet.
   const photos = useMemo(() => seededShuffle(data?.photos ?? [], 0x5f375a86).slice(0, PHOTO_LIMIT), [data]);
 
+  // Manual skip: an offset layered on top of the day index, so a tap steps forward through the
+  // shuffled order while the automatic per-day advance still works underneath it.
+  const [offset, setOffset] = useState(0);
+
   const configured = data?.configured;
-  const current = photos.length ? photos[localDayNumber() % photos.length] : undefined;
+  const current = photos.length ? photos[(localDayNumber() + offset) % photos.length] : undefined;
 
   return (
     <section className="home-card photo-card">
@@ -168,6 +172,24 @@ function PhotoCard({ state }: { state: PollState<PhotosData> }) {
           <div className="photo-badge">
             <Icon name="photo" size={15} />
           </div>
+          {photos.length > 1 && (
+            <div className="photo-nav">
+              <button
+                className="photo-nav-btn"
+                onClick={() => setOffset((o) => o - 1)}
+                aria-label="Previous photo"
+              >
+                <Icon name="chevron-left" size={22} />
+              </button>
+              <button
+                className="photo-nav-btn"
+                onClick={() => setOffset((o) => o + 1)}
+                aria-label="Next photo"
+              >
+                <Icon name="chevron-right" size={22} />
+              </button>
+            </div>
+          )}
         </>
       ) : (
         <div className="photo-empty">
@@ -175,11 +197,9 @@ function PhotoCard({ state }: { state: PollState<PhotosData> }) {
           <span>
             {loading
               ? "Loading photos…"
-              : data?.authUrl
-                ? "Connect the household Google account to show your photos."
-                : configured === false
-                  ? "Add a Drive photo folder to the backend to show family photos here."
-                  : "No photos in the folder yet."}
+              : configured === false
+                ? "Add a photo folder to the mini-PC backend to show family photos here."
+                : "No photos in the folder yet."}
           </span>
         </div>
       )}

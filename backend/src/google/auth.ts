@@ -1,6 +1,7 @@
-// Shared Google OAuth for the household account. One consent, one refresh token, several read-only
-// scopes (Calendar, Tasks, Drive photos) — the Calendar/Tasks/Photos services all borrow access
-// tokens from this one object. No googleapis dependency: the token exchange is plain `fetch`.
+// Shared Google OAuth for the household account. One consent, one refresh token, a couple of
+// read-only scopes (Calendar, Tasks) — the Calendar/Tasks services both borrow access tokens from
+// this one object. No googleapis dependency: the token exchange is plain `fetch`. (Photos are local
+// files on the mini-PC and use no Google scope, so the app requests no restricted Drive scope.)
 //
 // Secrets: client id/secret live in git-ignored backend-config.json; the refresh token is written to
 // git-ignored google-token.json by the OAuth callback. Neither is ever committed.
@@ -15,16 +16,24 @@ const TOKEN_URL = "https://oauth2.googleapis.com/token";
 export const SCOPES = {
   calendar: "https://www.googleapis.com/auth/calendar.readonly",
   tasks: "https://www.googleapis.com/auth/tasks.readonly",
-  drive: "https://www.googleapis.com/auth/drive.readonly",
 } as const;
 
 // Refresh token persists next to backend-config.json (both git-ignored, both hold secrets).
 const TOKEN_PATH = path.join(__dirname, "..", "..", "google-token.json");
 
+/** Token exchange failure that remembers whether Google rejected the grant (needs re-consent). */
+class TokenError extends Error {
+  constructor(message: string, readonly invalidGrant: boolean) {
+    super(message);
+  }
+}
+
 export class GoogleAuth {
   private refreshToken?: string;
   private accessToken?: string;
   private accessTokenExpiry = 0;
+  /** Set when Google rejects the refresh token (expired/revoked) so we prompt a reconnect. */
+  private tokenInvalid = false;
 
   constructor(
     private readonly config: GoogleConfig,
@@ -39,7 +48,7 @@ export class GoogleAuth {
   }
 
   hasToken(): boolean {
-    return Boolean(this.refreshToken);
+    return Boolean(this.refreshToken) && !this.tokenInvalid;
   }
 
   /** URL the household account visits once to grant read-only access. */
@@ -69,6 +78,7 @@ export class GoogleAuth {
       throw new Error("No refresh_token returned — revoke the app's access and re-authorize.");
     }
     this.refreshToken = data.refresh_token;
+    this.tokenInvalid = false; // a fresh consent clears any prior "reconnect needed" state
     this.saveRefreshToken(data.refresh_token);
     if (data.access_token) this.cacheAccessToken(data.access_token, data.expires_in);
   }
@@ -76,13 +86,24 @@ export class GoogleAuth {
   /** A valid access token, refreshed on demand. */
   async getAccessToken(): Promise<string> {
     if (this.accessToken && Date.now() < this.accessTokenExpiry) return this.accessToken;
-    if (!this.refreshToken) throw new Error("Not authorized — no refresh token.");
-    const data = await this.tokenRequest({
-      client_id: this.config.clientId,
-      client_secret: this.config.clientSecret,
-      refresh_token: this.refreshToken,
-      grant_type: "refresh_token",
-    });
+    if (!this.refreshToken || this.tokenInvalid) throw new Error("Not authorized — reconnect required.");
+    let data;
+    try {
+      data = await this.tokenRequest({
+        client_id: this.config.clientId,
+        client_secret: this.config.clientSecret,
+        refresh_token: this.refreshToken,
+        grant_type: "refresh_token",
+      });
+    } catch (err) {
+      // A rejected refresh token (expired in Testing mode, or revoked) won't recover on retry —
+      // latch it so the routes prompt a reconnect instead of showing an empty (false) calendar.
+      if (err instanceof TokenError && err.invalidGrant) {
+        this.tokenInvalid = true;
+        console.warn("[google] refresh token rejected (invalid_grant) — reconnect at /google/auth.");
+      }
+      throw err;
+    }
     return this.cacheAccessToken(data.access_token, data.expires_in);
   }
 
@@ -96,7 +117,13 @@ export class GoogleAuth {
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams(fields),
     });
-    if (!res.ok) throw new Error(`Google token request failed (${res.status}): ${await res.text()}`);
+    if (!res.ok) {
+      const body = await res.text();
+      throw new TokenError(
+        `Google token request failed (${res.status}): ${body}`,
+        res.status === 400 && body.includes("invalid_grant"),
+      );
+    }
     return (await res.json()) as { access_token: string; refresh_token?: string; expires_in?: number };
   }
 
