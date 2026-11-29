@@ -18,6 +18,17 @@ const BACKEND_COMMANDS = new Set([
   "joinGroup", "leaveGroup",
 ]);
 
+// Sonos attributes the backend is authoritative for while it's connected. Hubitat's values for
+// these go stale: it doesn't know about ad-hoc groups formed via the local Sonos API, and its
+// grouping attrs can stay frozen on a long-dissolved group (e.g. every speaker still reporting
+// Living Room as coordinator) — which made groupCommandTarget() route every playlist load to
+// Living Room. Used both to drop Hubitat's live events and to preserve values across poll resyncs.
+export const BACKEND_OWNED_SONOS_ATTRS = new Set([
+  "status", "currentTrackName", "trackDescription", "currentArtistName", "albumArtURI",
+  "trackPosition", "trackDuration", "currentShuffleMode", "currentRepeatAllMode", "currentRepeatOneMode",
+  "isGrouped", "isGroupCoordinator", "groupId",
+]);
+
 export class HybridClient implements HubClient {
   readonly mode = "live" as const;
   private devices: Record<string, Device> = {};
@@ -49,12 +60,10 @@ export class HybridClient implements HubClient {
     const sonosIds = new Set(Object.values(this.devices).filter(isSonosPlayer).map((d) => d.id));
 
     // Hubitat is the primary connection — its status drives the UI indicator.
-    // Drop Hubitat playback-state events for Sonos devices when the backend is connected:
-    // Hubitat's driver doesn't know about ad-hoc groups formed via the local Sonos API and
-    // would report followers as "stopped", overwriting the backend's correct status.
-    const BACKEND_OWNED_ATTRS = new Set(["status", "currentTrackName", "trackDescription", "currentArtistName", "albumArtURI", "trackPosition", "trackDuration", "currentShuffleMode", "currentRepeatAllMode", "currentRepeatOneMode"]);
+    // Drop Hubitat playback-state and grouping events for Sonos devices when the backend is
+    // connected, so they can't overwrite the backend's correct values.
     const filteredEvent = (e: DeviceEvent) => {
-      if (sonosIds.has(e.deviceId) && this.backend.connected && BACKEND_OWNED_ATTRS.has(e.name)) return;
+      if (sonosIds.has(e.deviceId) && this.backend.connected && BACKEND_OWNED_SONOS_ATTRS.has(e.name)) return;
       onEvent(e);
     };
     const unsubHubitat = this.hubitat.subscribe(filteredEvent, onStatus);

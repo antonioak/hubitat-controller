@@ -1,6 +1,8 @@
 import type { ConnectionStatus, Device, DeviceEvent, HubClient } from "../model/types";
 import { DEMO_DEVICES } from "../data/demoDevices";
 import { DEMO_CONTENT } from "../data/demoContent";
+import type { HubVariable } from "./hubitat";
+import { isVacationSwitch, VACATION_RETURN_VAR, VACATION_START_VAR } from "../lib/vacation";
 
 // In-memory client that mimics the hub so the whole UI works with no Maker API. Commands
 // mutate local state and emit events, just like the real event socket would.
@@ -8,6 +10,11 @@ export class DemoClient implements HubClient {
   readonly mode = "demo" as const;
   private devices = new Map<string, Device>(DEMO_DEVICES.map((d) => [d.id, structuredClone(d)]));
   private listeners = new Set<(e: DeviceEvent) => void>();
+  // Mimics the hub's Vacation Start/Return DateTime variables (unset → a past date, as on the hub).
+  private hubVars: Record<string, string> = {
+    [VACATION_START_VAR]: "2026-01-01T00:00:00.000-0800",
+    [VACATION_RETURN_VAR]: "2026-01-01T00:00:00.000-0800",
+  };
 
   async listDevices(): Promise<Device[]> {
     return [...this.devices.values()].map((d) => structuredClone(d));
@@ -65,10 +72,20 @@ export class DemoClient implements HubClient {
       default:
         break;
     }
-    // Momentary scene switches flip back off shortly after activating.
-    if (d.type === "Virtual Switch" && command === "on") {
+    // Momentary scene switches flip back off shortly after activating (Vacation Mode latches).
+    if (d.type === "Virtual Switch" && command === "on" && !isVacationSwitch(d)) {
       setTimeout(() => this.emit(deviceId, "switch", "off"), 1200);
     }
+  }
+
+  async getHubVariable(name: string): Promise<HubVariable> {
+    if (!(name in this.hubVars)) throw new Error(`Hub variable "${name}" unavailable`);
+    return { name, value: this.hubVars[name], type: "datetime" };
+  }
+
+  async setHubVariable(name: string, value: string): Promise<HubVariable> {
+    this.hubVars[name] = value;
+    return { name, value, type: "datetime" };
   }
 
   subscribe(onEvent: (e: DeviceEvent) => void, onStatus: (s: ConnectionStatus) => void): () => void {

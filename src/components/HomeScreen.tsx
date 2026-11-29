@@ -13,6 +13,18 @@ import {
   type AirQualityForecast,
 } from "../api/weather";
 import type { CalendarData, CalendarEvent, PhotosData, TasksData, TaskItem } from "../api/backend";
+import {
+  findVacationSwitch,
+  fmtVacationTime,
+  hubToDate,
+  inputToDate,
+  inputToHub,
+  THERMOSTAT_LEAD_HOURS,
+  upcomingInput,
+  VACATION_RETURN_VAR,
+  VACATION_START_VAR,
+  VACATION_SWITCH_LABEL,
+} from "../lib/vacation";
 
 const WEATHER_REFRESH_MS = 15 * 60 * 1000;
 const AQ_REFRESH_MS = 30 * 60 * 1000;
@@ -90,6 +102,7 @@ export function HomeScreen() {
 
       <div className="home-row">
         <ActiveRoomsCard />
+        <VacationCard />
       </div>
 
       {modal === "agenda" && (
@@ -650,6 +663,188 @@ function summarizeOn(devices: Device[]): string {
   const names = devices.map((d) => d.label);
   if (names.length <= 2) return names.join(", ");
   return `${names.slice(0, 2).join(", ")} +${names.length - 2} more`;
+}
+
+// ---------- Vacation mode ----------
+
+const VACATION_REFRESH_MS = 5 * 60 * 1000;
+
+type Notice = { kind: "ok" | "error"; text: string } | null;
+
+function VacationCard() {
+  const devices = useStore((s) => s.devices);
+  const sendCommand = useStore((s) => s.sendCommand);
+  const getHubVariable = useStore((s) => s.getHubVariable);
+  const setHubVariable = useStore((s) => s.setHubVariable);
+  const ready = useStore((s) => s.ready);
+
+  const sw = findVacationSwitch(devices);
+  const on = sw?.attributes.switch === "on";
+
+  // Last values read from (or written to) the hub, and the editable drafts.
+  const [hubStart, setHubStart] = useState<string | null>(null);
+  const [hubReturn, setHubReturn] = useState<string | null>(null);
+  const [startIn, setStartIn] = useState("");
+  const [returnIn, setReturnIn] = useState("");
+  const [loadError, setLoadError] = useState<string>();
+  const [saving, setSaving] = useState(false);
+  const [notice, setNotice] = useState<Notice>(null);
+
+  const dirty = startIn !== upcomingInput(hubStart) || returnIn !== upcomingInput(hubReturn);
+  // True once the user types; a background refresh never clobbers an edit in progress.
+  const editedRef = useRef(false);
+
+  useEffect(() => {
+    if (!ready) return;
+    let alive = true;
+    const load = async () => {
+      try {
+        const [s, r] = await Promise.all([getHubVariable(VACATION_START_VAR), getHubVariable(VACATION_RETURN_VAR)]);
+        if (!alive) return;
+        setHubStart(String(s.value ?? ""));
+        setHubReturn(String(r.value ?? ""));
+        setLoadError(undefined);
+        if (!editedRef.current) {
+          setStartIn(upcomingInput(String(s.value ?? "")));
+          setReturnIn(upcomingInput(String(r.value ?? "")));
+        }
+      } catch (e) {
+        if (alive) setLoadError(e instanceof Error ? e.message : "Couldn't read the schedule");
+      }
+    };
+    load();
+    const id = setInterval(load, VACATION_REFRESH_MS);
+    return () => {
+      alive = false;
+      clearInterval(id);
+    };
+  }, [ready, getHubVariable]);
+
+  const now = new Date();
+  const startAt = hubToDate(hubStart);
+  const returnAt = hubToDate(hubReturn);
+  let status: string;
+  if (on) {
+    status = returnAt && returnAt > now ? `On · ends ${fmtVacationTime(returnAt)}` : "On · no return time scheduled";
+  } else if (startAt && startAt > now) {
+    status = `Starts ${fmtVacationTime(startAt)}`;
+    if (returnAt && returnAt > startAt) status += ` · ends ${fmtVacationTime(returnAt)}`;
+  } else {
+    status = "Off · nothing scheduled";
+  }
+
+  const save = async () => {
+    setNotice(null);
+    const err = (text: string) => setNotice({ kind: "error", text });
+    const start = startIn ? inputToDate(startIn) : null;
+    const ret = inputToDate(returnIn);
+    const hadStart = upcomingInput(hubStart) !== "";
+    // Hub variables can't be emptied, so a scheduled start can be moved but not removed.
+    if (!startIn && hadStart) return err("A scheduled start can't be cleared — pick a new time instead.");
+    if (!startIn && !on) return err("Pick when it should start, or use the switch to start now.");
+    if (startIn && !start) return err("Start date/time is incomplete.");
+    if (!ret) return err("Pick a return date/time.");
+    const t = Date.now();
+    const startChanged = startIn !== upcomingInput(hubStart);
+    const returnChanged = returnIn !== upcomingInput(hubReturn);
+    // A past start would never fire — the switch is the way to start right now.
+    if (start && startChanged && start.getTime() <= t) return err("Start is in the past — use the switch to turn it on now.");
+    if (ret.getTime() <= t) return err("Return must be in the future.");
+    if (start && ret <= start) return err("Return must be after the start.");
+
+    setSaving(true);
+    try {
+      if (startChanged) setHubStart(String((await setHubVariable(VACATION_START_VAR, inputToHub(startIn))).value));
+      if (returnChanged) setHubReturn(String((await setHubVariable(VACATION_RETURN_VAR, inputToHub(returnIn))).value));
+      editedRef.current = false;
+      setNotice({ kind: "ok", text: "Schedule saved to the hub." });
+    } catch (e) {
+      setNotice({ kind: "error", text: e instanceof Error ? e.message : "Couldn't save the schedule" });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const revert = () => {
+    editedRef.current = false;
+    setStartIn(upcomingInput(hubStart));
+    setReturnIn(upcomingInput(hubReturn));
+    setNotice(null);
+  };
+
+  return (
+    <section className={`home-card vacation-card${on ? " on" : ""}`}>
+      <CardHead
+        icon="plane"
+        title="Vacation mode"
+        trailing={
+          sw ? (
+            <button
+              type="button"
+              role="switch"
+              aria-checked={on}
+              aria-label={on ? "Turn vacation mode off" : "Turn vacation mode on"}
+              className={`vac-toggle${on ? " on" : ""}`}
+              onClick={() => sendCommand(sw.id, on ? "off" : "on")}
+            >
+              <span className="vac-toggle-knob" />
+            </button>
+          ) : undefined
+        }
+      />
+
+      {!sw ? (
+        <div className="home-empty">
+          No <code>{VACATION_SWITCH_LABEL}</code> switch found. Add it to the Maker API's devices.
+        </div>
+      ) : (
+        <>
+          <div className={`vac-status${on ? " on" : ""}`}>{status}</div>
+
+          {loadError ? (
+            <div className="home-empty">
+              Couldn't read the schedule ({loadError}). In the Maker API app, allow the{" "}
+              <code>{VACATION_START_VAR}</code> and <code>{VACATION_RETURN_VAR}</code> hub variables.
+            </div>
+          ) : (
+            <>
+              <div className="vac-fields">
+                <label className="vac-field">
+                  <span>Leaving</span>
+                  <input
+                    type="datetime-local"
+                    value={startIn}
+                    onChange={(e) => { editedRef.current = true; setStartIn(e.target.value); setNotice(null); }}
+                  />
+                </label>
+                <label className="vac-field">
+                  <span>Returning</span>
+                  <input
+                    type="datetime-local"
+                    value={returnIn}
+                    onChange={(e) => { editedRef.current = true; setReturnIn(e.target.value); setNotice(null); }}
+                  />
+                </label>
+              </div>
+              <div className="vac-actions">
+                <button type="button" className="vac-btn primary" disabled={!dirty || saving} onClick={save}>
+                  {saving ? "Saving…" : "Save schedule"}
+                </button>
+                {dirty && !saving && (
+                  <button type="button" className="vac-btn" onClick={revert}>Cancel</button>
+                )}
+                {notice && <span className={`vac-notice ${notice.kind}`}>{notice.text}</span>}
+              </div>
+              <div className="vac-hint">
+                Lights follow an evening routine while it's on. Thermostat goes Away and resumes{" "}
+                {THERMOSTAT_LEAD_HOURS} hours before you return.
+              </div>
+            </>
+          )}
+        </>
+      )}
+    </section>
+  );
 }
 
 // ---------- Shared ----------

@@ -1,4 +1,5 @@
 import type { Device, HouseModel, Room, Scene, Favorite } from "./types";
+import { isVacationSwitch } from "../lib/vacation";
 
 // Utility/non-controllable devices we don't want as dashboard tiles. The Sonos Advanced
 // Favorites devices are trigger-only (surfaced in the Favorites row, not as a tile).
@@ -59,20 +60,27 @@ export function deriveHouse(devices: Device[], base: HouseModel): HouseModel {
   const keepScene = (s: Scene) => ids.has(s.deviceId);
   const keepFav = (f: Favorite) => ids.has(f.ref);
 
+  // The Vacation Mode switch has its own Home-screen card; keep it out of rooms/"New devices".
+  const overrides: HouseModel["overrides"] = { ...base.overrides };
+  for (const d of devices) {
+    if (isVacationSwitch(d)) overrides[d.id] = { ...overrides[d.id], hidden: true };
+  }
+
   const hasRoomInfo = devices.some((d) => d.room);
   if (!hasRoomInfo) {
     return {
       ...base,
       scenes: base.scenes.filter(keepScene),
       favorites: base.favorites.filter(keepFav),
+      overrides,
     };
   }
 
   const roomNames = new Map<string, string>(); // roomId -> name
   const deviceRoom: Record<string, string> = {};
-  const overrides: HouseModel["overrides"] = { ...base.overrides };
 
   for (const d of devices) {
+    if (isVacationSwitch(d)) continue;
     if (HIDDEN_TYPES.has(d.type ?? "")) {
       overrides[d.id] = { ...overrides[d.id], hidden: true };
       continue;

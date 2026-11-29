@@ -542,7 +542,12 @@ export class SonosDeviceManager {
     const newFollowers = new Set<string>();
 
     for (const [, coordinatorUuid, groupId, membersXml] of groupMatches) {
-      const memberMatches = [...membersXml.matchAll(/<ZoneGroupMember\s+[^>]*UUID="([^"]+)"[^>]*ZoneName="([^"]+)"/g)];
+      // Skip Invisible="1" members: the hidden half of a stereo pair (e.g. Kitchen) is listed as a
+      // second member with the same ZoneName, which would otherwise make a lone pair look grouped.
+      const memberMatches = [...membersXml.matchAll(/<ZoneGroupMember\s+([^>]*)>/g)]
+        .filter(([, attrs]) => !/\bInvisible="1"/.test(attrs))
+        .map(([, attrs]) => [attrs, attrs.match(/\bUUID="([^"]+)"/)?.[1], attrs.match(/\bZoneName="([^"]+)"/)?.[1]])
+        .filter((m): m is [string, string, string] => !!m[1] && !!m[2]);
 
       const memberCount = memberMatches.length;
       const isGrouped = memberCount > 1;

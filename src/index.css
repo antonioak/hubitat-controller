@@ -622,6 +622,113 @@ button {
   }
 }
 
+/* ---------- Vacation card ---------- */
+.vacation-card.on {
+  border-color: rgba(122, 162, 255, 0.55);
+}
+/* Solid track + knob with real contrast — faint toggles vanish on the wall tablet. */
+.vac-toggle {
+  position: relative;
+  width: 52px;
+  height: 30px;
+  border-radius: 15px;
+  background: rgba(255, 255, 255, 0.16);
+  border: 1px solid var(--border-strong);
+  transition: background 0.15s, border-color 0.15s;
+  flex-shrink: 0;
+}
+.vac-toggle-knob {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: #c9d2de;
+  transition: transform 0.15s, background 0.15s;
+}
+.vac-toggle.on {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.vac-toggle.on .vac-toggle-knob {
+  transform: translateX(22px);
+  background: #fff;
+}
+.vac-status {
+  font-size: 15px;
+  color: var(--text-dim);
+}
+.vac-status.on {
+  color: var(--accent);
+  font-weight: 500;
+}
+.vac-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 10px;
+}
+.vac-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+.vac-field input {
+  font: inherit;
+  font-size: 14px;
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  padding: 9px 10px;
+  color-scheme: dark; /* light picker icon + dark native popup */
+  user-select: text;
+  min-width: 0;
+}
+.vac-field input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+.vac-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.vac-btn {
+  font-size: 13px;
+  font-weight: 500;
+  padding: 8px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border-strong);
+  color: var(--text);
+}
+.vac-btn.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #0e1218;
+}
+.vac-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.vac-notice {
+  font-size: 12px;
+}
+.vac-notice.ok {
+  color: #7ddc9a;
+}
+.vac-notice.error {
+  color: #ff8f8f;
+}
+.vac-hint {
+  font-size: 12px;
+  color: var(--text-dim);
+  line-height: 1.5;
+}
+
 .home-card.clickable {
   cursor: pointer;
   transition: border-color 0.15s;

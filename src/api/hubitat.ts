@@ -19,6 +19,13 @@ interface RawDevice {
   attributes?: RawAttr[] | Record<string, AttrValue>;
 }
 
+/** A Hubitat hub variable as the Maker API returns it. */
+export interface HubVariable {
+  name: string;
+  value: string | number | boolean | null;
+  type?: string;
+}
+
 // The /devices/all response folds some metadata into the attributes object — drop it.
 const JUNK_ATTRS = new Set(["dataType", "values"]);
 
@@ -88,6 +95,29 @@ export class HubitatClient implements HubClient {
       cache: "no-store",
     });
     if (!res.ok) throw new Error(`Command ${command} failed (${res.status})`);
+  }
+
+  /**
+   * Read a hub variable. It must be selected in the Maker API app's "hub variables" list, or the
+   * hub answers 404 ("not found or not authorized").
+   */
+  async getHubVariable(name: string): Promise<HubVariable> {
+    const res = await fetch(
+      `${this.base()}/hubvariables/${encodeURIComponent(name)}?access_token=${this.cfg.token}`,
+      { cache: "no-store" },
+    );
+    if (!res.ok) throw new Error(`Hub variable "${name}" unavailable (${res.status})`);
+    return (await res.json()) as HubVariable;
+  }
+
+  /** Set a hub variable; returns the hub's echo of the new value. */
+  async setHubVariable(name: string, value: string): Promise<HubVariable> {
+    const res = await fetch(
+      `${this.base()}/hubvariables/${encodeURIComponent(name)}/${encodeURIComponent(value)}?access_token=${this.cfg.token}`,
+      { cache: "no-store" },
+    );
+    if (!res.ok) throw new Error(`Couldn't set "${name}" (${res.status})`);
+    return (await res.json()) as HubVariable;
   }
 
   subscribe(

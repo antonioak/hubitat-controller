@@ -97,4 +97,6 @@ export const DEMO_DEVICES: Device[] = [
   sceneSwitch("scene-away", "Away"),
   sceneSwitch("scene-morning", "Good morning"),
   sceneSwitch("scene-vacation", "Vacation"),
+  // Latching switch driven by the Home screen Vacation card (hidden from room grids).
+  sceneSwitch("vacation-mode", "Vacation Mode"),
 ];

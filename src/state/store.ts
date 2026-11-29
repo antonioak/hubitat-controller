@@ -5,9 +5,9 @@ import { deriveHouse } from "../model/deriveHouse";
 import { loadConfig } from "../api/config";
 import { DemoClient } from "../api/demo";
 import { DEMO_CONTENT } from "../data/demoContent";
-import { HubitatClient } from "../api/hubitat";
+import { HubitatClient, type HubVariable } from "../api/hubitat";
 import { BackendClient, type CalendarData, type CalendarRange, type PhotosData, type QueueData, type TasksData } from "../api/backend";
-import { HybridClient } from "../api/hybrid";
+import { BACKEND_OWNED_SONOS_ATTRS, HybridClient } from "../api/hybrid";
 import { DEMO_WEATHER_CONFIG } from "../api/weather";
 import { groupCommandTarget } from "../lib/sonos";
 
@@ -83,6 +83,10 @@ interface AppState {
   fetchTasks: () => Promise<TasksData>;
   /** Fetch the family-photo slideshow images. Empty unless the backend is connected + configured. */
   fetchPhotos: () => Promise<PhotosData>;
+  /** Read a Hubitat hub variable via the Maker API (always Hubitat, never the backend). */
+  getHubVariable: (name: string) => Promise<HubVariable>;
+  /** Set a Hubitat hub variable; resolves with the hub's echo of the new value. */
+  setHubVariable: (name: string, value: string) => Promise<HubVariable>;
   sendCommand: (deviceId: string, command: string, arg?: string | number) => void;
 }
 
@@ -90,6 +94,9 @@ let client: HubClient | null = null;
 // Held separately from `client` so on-demand REST queries (e.g. the play queue) can reach the
 // backend directly — the HubClient contract only covers listDevices/sendCommand/subscribe.
 let backendClient: BackendClient | null = null;
+// Hub variables are a Maker API feature outside the HubClient contract — keep the raw Hubitat
+// (or demo) client so they're reachable even when `client` is the HybridClient wrapper.
+let hubVarClient: HubitatClient | DemoClient | null = null;
 
 // After we send a command we optimistically set the attribute, then ignore inbound events for
 // that same attribute until the device CONFIRMS the value we chose (an echo equal to it) or a
@@ -149,6 +156,7 @@ export const useStore = create<AppState>((set, get) => ({
   init: async () => {
     const { mode, config } = await loadConfig();
     const hubitatClient = mode === "live" && config ? new HubitatClient(config) : new DemoClient();
+    hubVarClient = hubitatClient;
 
     // If a backend URL is configured, try to connect and use HybridClient
     let backend: BackendClient | null = null;
@@ -233,10 +241,6 @@ export const useStore = create<AppState>((set, get) => ({
     );
 
     // Periodic resync also picks up newly integrated Hubitat devices automatically.
-    // Attributes the backend owns for Sonos devices — Hubitat doesn't know about
-    // ad-hoc groups and reports stale values for these.
-    const BACKEND_SONOS_ATTRS = new Set(["status", "currentTrackName", "trackDescription", "currentArtistName", "albumArtURI", "trackPosition", "trackDuration", "currentShuffleMode", "currentRepeatAllMode", "currentRepeatOneMode"]);
-
     if (config?.pollIntervalMs && client.mode === "live") {
       setInterval(async () => {
         try {
@@ -255,7 +259,7 @@ export const useStore = create<AppState>((set, get) => ({
                 if (isPending(d.id, attr)) { attributes[attr] = old.attributes[attr]; continue; }
                 // When backend is connected, keep its authoritative values for Sonos playback state
                 const isSonos = (d.type?.toLowerCase() ?? "").includes("sonos");
-                if (backendLive && isSonos && BACKEND_SONOS_ATTRS.has(attr)) {
+                if (backendLive && isSonos && BACKEND_OWNED_SONOS_ATTRS.has(attr)) {
                   attributes[attr] = old.attributes[attr];
                 }
               }
@@ -299,6 +303,12 @@ export const useStore = create<AppState>((set, get) => ({
 
   fetchPhotos: () =>
     backendClient ? backendClient.fetchPhotos() : Promise.resolve({ configured: false, photos: [] }),
+
+  getHubVariable: (name) =>
+    hubVarClient ? hubVarClient.getHubVariable(name) : Promise.reject(new Error("Not connected to the hub")),
+
+  setHubVariable: (name, value) =>
+    hubVarClient ? hubVarClient.setHubVariable(name, value) : Promise.reject(new Error("Not connected to the hub")),
 
   sendCommand: (deviceId, command, arg) => {
     // Optimistic update so the UI responds instantly; events reconcile the truth.
