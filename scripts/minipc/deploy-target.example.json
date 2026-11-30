@@ -1,0 +1,5 @@
+{
+  "host": "MINI-PC-NAME",
+  "share": "backend",
+  "minSpeakers": 5
+}

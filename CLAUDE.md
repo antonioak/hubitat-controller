@@ -18,6 +18,7 @@ The dev server is configured in `.claude/launch.json` (name: "dev", port 5173). 
 
 - **Hubitat hub (dashboard):** copy `dist/dashboard.html` to the Hubitat File Manager at `http://<hub-ip>/`.
 - **Mini-PC (backend + dashboard):** this repo is the build machine. `npm run build:backend` (or `build:deploy`) stages a turnkey bundle at `deploy/backend/` via `scripts/bundle-backend.mjs` — `dist/` + `public/` + `node_modules/` + `package.json` + `backend-config.json`. Copy that folder to the mini-PC and run `npm start` (no build/install on the target, as long as it is the same OS + CPU arch). `npm run bundle:zip` also emits `deploy/shc-backend-bundle.zip` for single-file transfer. `deploy/` is git-ignored (platform-specific `node_modules`; configs carry the Maker API token + speaker IPs).
+- **Deploying to the mini-PC is scripted:** `npm run deploy:minipc` builds, copies only changed files over the mini-PC's file share (never its configs, Google token or photos), backs up what it replaces, restarts the backend via `restart.flag`, and verifies `/health`. Use the `deploy-minipc` skill (`.claude/skills/deploy-minipc/`). Don't copy files to the mini-PC by hand. The target host lives in git-ignored `scripts/minipc/deploy-target.json`.
 
 See `docs/DEPLOY.md` for full instructions.
 

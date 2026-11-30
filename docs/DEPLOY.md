@@ -342,8 +342,28 @@ bytes at `/photos`; the dashboard shows one photo per day (shuffled, stable acro
 
 ### Updating later
 
-Re-run `npm run build:deploy` on the build machine and re-copy `deploy/backend/` to the mini-PC
-(the bundler skips the `node_modules` copy when deps haven't changed, so rebuilds are fast), then
-restart the service. Dashboard-only changes just need the refreshed `public/dashboard.html`. The
+**Automated (recommended):** with the mini-PC's backend folder shared to the build machine,
+`npm run deploy:minipc` does the whole update. It builds, copies only the files that changed
+(never the mini-PC's `backend-config.json`, `shc-config.json`, `google-token.json` or `photos/`),
+backs up what it replaces to `deploy/minipc-backup-<timestamp>/`, restarts the backend, and waits
+for `/health`. Add `-- -DryRun` to preview. One-time setup:
+
+1. **Share the backend folder** from the mini-PC to a dedicated non-admin local account. On the
+   mini-PC, in an admin PowerShell, run `New-LocalUser shcdeploy …`. Then run
+   `Grant-SmbShareAccess -Name backend -AccountName shcdeploy -AccessRight Change`, and
+   `icacls "<backend folder>" /grant "shcdeploy:(OI)(CI)M"`.
+2. **Save that login on the build machine:** `cmdkey /add:<mini-pc> /user:<mini-pc>\shcdeploy /pass`.
+3. **Run the backend through `scripts/minipc/run-backend.ps1`.** Copy it into the backend folder
+   and point the startup scheduled task at
+   `powershell.exe -NoProfile -ExecutionPolicy Bypass -File "<backend folder>\run-backend.ps1"`.
+   In the task's Settings, untick "Stop the task if it runs longer than…". The script restarts the
+   backend if it crashes, or within ~2s when a `restart.flag` file appears in the folder.
+4. **Point the deploy script at the mini-PC:** copy `scripts/minipc/deploy-target.example.json`
+   to `deploy-target.json` (git-ignored) and set `host` + `share`.
+
+**Manual:** re-run `npm run build:deploy` on the build machine and re-copy `deploy/backend/` to the
+mini-PC (the bundler skips the `node_modules` copy when deps haven't changed, so rebuilds are fast),
+then restart the service. Don't overwrite the mini-PC's own `backend-config.json`,
+`public/shc-config.json` or `google-token.json` if they differ from the build machine's. Dashboard-only changes just need the refreshed `public/dashboard.html`. The
 `photos/` folder isn't part of the bundle, so re-copying `deploy/backend/` won't touch your pictures
 — unless you keep them *inside* it; an absolute `dir` avoids that entirely.
