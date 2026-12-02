@@ -1,9 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useStore } from "../state/store";
 import { Icon } from "../lib/icons";
-import { devicesByRoom } from "../model/house";
-import { isActive } from "../lib/visual";
-import type { Device } from "../model/types";
 import {
   fetchWeather,
   fetchAirQuality,
@@ -95,13 +92,10 @@ export function HomeScreen() {
         <DayGlanceCard calendar={calendar} tasks={tasks} onOpen={() => setModal("agenda")} />
       </div>
 
+      {/* Left column: Weather with Air quality right below it. Right column: Vacation mode. */}
       <div className="home-row home-row-wx">
         <WeatherCard state={weather} config={weatherConfig} onOpen={() => setModal("weather")} />
         <AirQualityCard state={air} enabled={!!weatherConfig} onOpen={() => setModal("air")} />
-      </div>
-
-      <div className="home-row">
-        <ActiveRoomsCard />
         <VacationCard />
       </div>
 
@@ -621,48 +615,6 @@ function Pollutant({ label, value, unit }: { label: string; value: number; unit:
       </span>
     </div>
   );
-}
-
-// ---------- Active rooms ("What's On") ----------
-
-function ActiveRoomsCard() {
-  const house = useStore((s) => s.house);
-  const devices = useStore((s) => s.devices);
-  const setRoom = useStore((s) => s.setRoom);
-
-  const byRoom = devicesByRoom(house, Object.values(devices));
-  const activeRooms = house.rooms
-    .map((room) => ({ room, on: (byRoom.get(room.id) ?? []).filter((d) => isActive(d)) }))
-    .filter((r) => r.on.length > 0);
-
-  return (
-    <section className="home-card">
-      <CardHead icon="bulb" title="What's on"
-        trailing={<span className="home-count">{activeRooms.reduce((n, r) => n + r.on.length, 0)}</span>} />
-      {activeRooms.length === 0 ? (
-        <div className="home-empty">All quiet — nothing is on right now.</div>
-      ) : (
-        <div className="active-rooms">
-          {activeRooms.map(({ room, on }) => (
-            <button key={room.id} className="active-room" onClick={() => setRoom(room.id)}>
-              <Icon name={room.icon} size={18} color="var(--accent)" />
-              <div className="active-room-body">
-                <div className="active-room-name">{room.name}</div>
-                <div className="active-room-devs">{summarizeOn(on)}</div>
-              </div>
-              <span className="badge">{on.length}</span>
-            </button>
-          ))}
-        </div>
-      )}
-    </section>
-  );
-}
-
-function summarizeOn(devices: Device[]): string {
-  const names = devices.map((d) => d.label);
-  if (names.length <= 2) return names.join(", ");
-  return `${names.slice(0, 2).join(", ")} +${names.length - 2} more`;
 }
 
 // ---------- Vacation mode ----------

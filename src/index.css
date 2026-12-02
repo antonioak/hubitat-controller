@@ -306,13 +306,6 @@ button {
   font-size: 12px;
   color: var(--text-dim);
 }
-.home-count {
-  color: var(--accent);
-  background: var(--accent-soft);
-  border-radius: 10px;
-  padding: 1px 9px;
-  font-weight: 500;
-}
 .home-empty {
   font-size: 13px;
   color: var(--text-faint);
@@ -502,53 +495,6 @@ button {
   font-weight: 500;
 }
 
-/* active rooms */
-.active-rooms {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.active-room {
-  display: flex;
-  align-items: center;
-  gap: 11px;
-  padding: 10px 12px;
-  border-radius: 12px;
-  background: var(--surface-hover);
-  border: 1px solid var(--border);
-  text-align: left;
-  width: 100%;
-  transition: background 0.15s, border-color 0.15s;
-}
-.active-room:hover {
-  border-color: var(--border-strong);
-}
-.active-room:active {
-  transform: scale(0.99);
-}
-.active-room-body {
-  flex: 1;
-  min-width: 0;
-}
-.active-room-name {
-  font-size: 14px;
-  font-weight: 500;
-}
-.active-room-devs {
-  font-size: 12px;
-  color: var(--text-dim);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.active-room .badge {
-  font-size: 12px;
-  color: var(--accent);
-  background: var(--accent-soft);
-  border-radius: 10px;
-  padding: 1px 8px;
-}
-
 /* calendar */
 .cal-days {
   display: grid;
@@ -610,6 +556,11 @@ button {
 .home-row-wx {
   grid-template-columns: 1fr 1fr;
 }
+/* Vacation sits in the right column beside Weather + Air quality (stacked on the left). */
+.home-row-wx > .vacation-card {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+}
 @media (max-width: 860px) {
   .home-row-hero {
     grid-template-columns: 1fr;
@@ -619,6 +570,10 @@ button {
 @media (max-width: 700px) {
   .home-row-wx {
     grid-template-columns: 1fr;
+  }
+  .home-row-wx > .vacation-card {
+    grid-column: auto;
+    grid-row: auto;
   }
 }
 
