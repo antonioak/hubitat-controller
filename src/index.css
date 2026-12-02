@@ -556,10 +556,9 @@ button {
 .home-row-wx {
   grid-template-columns: 1fr 1fr;
 }
-/* Vacation sits in the right column beside Weather + Air quality (stacked on the left). */
+/* Weather + Air quality side by side; Vacation spans the full row below them. */
 .home-row-wx > .vacation-card {
-  grid-column: 2;
-  grid-row: 1 / span 2;
+  grid-column: 1 / -1;
 }
 @media (max-width: 860px) {
   .home-row-hero {
@@ -570,10 +569,6 @@ button {
 @media (max-width: 700px) {
   .home-row-wx {
     grid-template-columns: 1fr;
-  }
-  .home-row-wx > .vacation-card {
-    grid-column: auto;
-    grid-row: auto;
   }
 }
 
@@ -610,23 +605,38 @@ button {
   transform: translateX(22px);
   background: #fff;
 }
+/* Status sits inline in the card head, after the title. */
 .vac-status {
-  font-size: 15px;
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
   color: var(--text-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.vac-status::before {
+  content: "·";
+  margin-right: 8px;
+  color: var(--text-faint);
 }
 .vac-status.on {
   color: var(--accent);
   font-weight: 500;
 }
-.vac-fields {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
-  gap: 10px;
+/* Leaving / Returning / actions on one row; wraps on narrow screens. */
+.vac-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px 12px;
 }
 .vac-field {
   display: flex;
   flex-direction: column;
   gap: 5px;
+  flex: 0 1 220px;
+  min-width: 190px;
   font-size: 12px;
   color: var(--text-dim);
 }
@@ -655,7 +665,7 @@ button {
 .vac-btn {
   font-size: 13px;
   font-weight: 500;
-  padding: 8px 14px;
+  padding: 11px 14px; /* matches the date inputs' height so the row lines up */
   border-radius: 10px;
   border: 1px solid var(--border-strong);
   color: var(--text);
@@ -677,11 +687,6 @@ button {
 }
 .vac-notice.error {
   color: #ff8f8f;
-}
-.vac-hint {
-  font-size: 12px;
-  color: var(--text-dim);
-  line-height: 1.5;
 }
 
 .home-card.clickable {

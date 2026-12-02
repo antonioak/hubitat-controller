@@ -16,7 +16,6 @@ import {
   hubToDate,
   inputToDate,
   inputToHub,
-  THERMOSTAT_LEAD_HOURS,
   upcomingInput,
   VACATION_RETURN_VAR,
   VACATION_START_VAR,
@@ -729,6 +728,7 @@ function VacationCard() {
       <CardHead
         icon="plane"
         title="Vacation mode"
+        meta={sw ? <span className={`vac-status${on ? " on" : ""}`} title={status}>{status}</span> : undefined}
         trailing={
           sw ? (
             <button
@@ -749,51 +749,39 @@ function VacationCard() {
         <div className="home-empty">
           No <code>{VACATION_SWITCH_LABEL}</code> switch found. Add it to the Maker API's devices.
         </div>
+      ) : loadError ? (
+        <div className="home-empty">
+          Couldn't read the schedule ({loadError}). In the Maker API app, allow the{" "}
+          <code>{VACATION_START_VAR}</code> and <code>{VACATION_RETURN_VAR}</code> hub variables.
+        </div>
       ) : (
-        <>
-          <div className={`vac-status${on ? " on" : ""}`}>{status}</div>
-
-          {loadError ? (
-            <div className="home-empty">
-              Couldn't read the schedule ({loadError}). In the Maker API app, allow the{" "}
-              <code>{VACATION_START_VAR}</code> and <code>{VACATION_RETURN_VAR}</code> hub variables.
-            </div>
-          ) : (
-            <>
-              <div className="vac-fields">
-                <label className="vac-field">
-                  <span>Leaving</span>
-                  <input
-                    type="datetime-local"
-                    value={startIn}
-                    onChange={(e) => { editedRef.current = true; setStartIn(e.target.value); setNotice(null); }}
-                  />
-                </label>
-                <label className="vac-field">
-                  <span>Returning</span>
-                  <input
-                    type="datetime-local"
-                    value={returnIn}
-                    onChange={(e) => { editedRef.current = true; setReturnIn(e.target.value); setNotice(null); }}
-                  />
-                </label>
-              </div>
-              <div className="vac-actions">
-                <button type="button" className="vac-btn primary" disabled={!dirty || saving} onClick={save}>
-                  {saving ? "Saving…" : "Save schedule"}
-                </button>
-                {dirty && !saving && (
-                  <button type="button" className="vac-btn" onClick={revert}>Cancel</button>
-                )}
-                {notice && <span className={`vac-notice ${notice.kind}`}>{notice.text}</span>}
-              </div>
-              <div className="vac-hint">
-                Lights follow an evening routine while it's on. Thermostat goes Away and resumes{" "}
-                {THERMOSTAT_LEAD_HOURS} hours before you return.
-              </div>
-            </>
-          )}
-        </>
+        <div className="vac-form">
+          <label className="vac-field">
+            <span>Leaving</span>
+            <input
+              type="datetime-local"
+              value={startIn}
+              onChange={(e) => { editedRef.current = true; setStartIn(e.target.value); setNotice(null); }}
+            />
+          </label>
+          <label className="vac-field">
+            <span>Returning</span>
+            <input
+              type="datetime-local"
+              value={returnIn}
+              onChange={(e) => { editedRef.current = true; setReturnIn(e.target.value); setNotice(null); }}
+            />
+          </label>
+          <div className="vac-actions">
+            <button type="button" className="vac-btn primary" disabled={!dirty || saving} onClick={save}>
+              {saving ? "Saving…" : "Save"}
+            </button>
+            {dirty && !saving && (
+              <button type="button" className="vac-btn" onClick={revert}>Cancel</button>
+            )}
+            {notice && <span className={`vac-notice ${notice.kind}`}>{notice.text}</span>}
+          </div>
+        </div>
       )}
     </section>
   );
@@ -835,11 +823,23 @@ function Modal({
   );
 }
 
-function CardHead({ icon, title, trailing }: { icon: string; title: string; trailing?: React.ReactNode }) {
+function CardHead({
+  icon,
+  title,
+  meta,
+  trailing,
+}: {
+  icon: string;
+  title: string;
+  /** Inline text right after the title (e.g. a status line). */
+  meta?: React.ReactNode;
+  trailing?: React.ReactNode;
+}) {
   return (
     <div className="home-card-head">
       <Icon name={icon} size={18} color="var(--accent)" />
       <span className="home-card-title">{title}</span>
+      {meta}
       {trailing && <span className="home-card-trailing">{trailing}</span>}
     </div>
   );
