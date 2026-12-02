@@ -109,8 +109,11 @@ function Test-Differs([string]$rel) {
   return (Get-FileHash (Join-Path $bundle $rel)).Hash -ne (Get-FileHash $dst).Hash
 }
 
-$candidates = foreach ($dir in 'dist', 'public') {
-  Get-ChildItem (Join-Path $bundle $dir) -Recurse -File | ForEach-Object { $_.FullName.Substring($bundle.Length + 1) }
+$candidates = foreach ($dir in 'dist', 'public', 'hub-backup') {
+  $src = Join-Path $bundle $dir
+  if (Test-Path $src) {
+    Get-ChildItem $src -Recurse -File | ForEach-Object { $_.FullName.Substring($bundle.Length + 1) }
+  }
 }
 $changed = @($candidates | Where-Object { $protected -notcontains $_ } | Where-Object { Test-Differs $_ })
 $depsChanged = (Test-Differs 'package.json') -or (Test-Differs 'package-lock.json')
@@ -171,6 +174,12 @@ if (-not $nothingToDo) {
 }
 
 # --- Restart -----------------------------------------------------------------------------
+# hub-backup\ scripts are run by their own scheduled task, not the server: no restart needed.
+$serverChanged = $depsChanged -or @($changed | Where-Object { $_ -notlike 'hub-backup\*' }).Count -gt 0
+if (-not $serverChanged -and -not $ForceRestart) {
+  Step 'Done: only hub-backup scripts changed; backend not restarted'
+  exit 0
+}
 if ($NoRestart) {
   Step 'Done: files copied; skipped restart (-NoRestart). New code loads on the next restart.'
   exit 0

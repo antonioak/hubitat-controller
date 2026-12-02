@@ -340,6 +340,39 @@ bytes at `/photos`; the dashboard shows one photo per day (shuffled, stable acro
    `configured:false` means the folder doesn't exist yet; an empty `photos` array means it's there
    but holds no renderable images.
 
+### 10. Daily Hubitat hub backup (optional)
+
+The mini-PC can back up the Hubitat hub every day. `scripts/minipc/backup-hub.ps1` asks the hub
+for a fresh backup (`/hub/backupDB?fileName=latest`, the same call as the hub UI's download button)
+and also saves the File Manager files (`dashboard.html`, `shc-config.json`), which the hub backup
+doesn't include. Each run goes into its own `backups/<yyyy-MM-dd_HHmm>/` folder. Folders older
+than 60 days are pruned, and the newest 10 are always kept.
+
+1. The bundle carries the scripts in `hub-backup/`, so `npm run deploy:minipc` puts them on the
+   mini-PC. A deploy that only changes these scripts doesn't restart the backend.
+2. **One-time, on the mini-PC, in an elevated PowerShell:**
+   `powershell -ExecutionPolicy Bypass -File "<backend folder>\hub-backup\install-hub-backup.ps1" -Hub <hub-ip>`.
+   This registers the "SHC Hubitat Backup" scheduled task, which runs daily at 04:30 as SYSTEM and
+   catches up a missed run when the PC comes back on. It then runs once and prints the result.
+   Options: `-Dest`, `-User`, `-At 03:00` and `-KeepDays 90`. Re-run the installer to change any of them.
+   - **`-Dest <folder>` sets where backups go.** The default is `hub-backup\backups\`. It can be a
+     local folder, a second drive or a UNC path like `\\nas\backups\hubitat`. Use the UNC path, not
+     a mapped drive letter, because the task can't see mapped drives. Pruning deletes only the
+     script's own dated folders, so a shared folder is safe.
+   - **`-User <account>` runs the task as that account instead of SYSTEM.** Windows asks for its
+     password once, and Task Scheduler stores it. Use it when `-Dest` is a share that needs a
+     login or a OneDrive folder, which SYSTEM can't reach.
+3. **Check it:** `<backend folder>\hub-backup\last-backup.json` reports `ok`, the time, the
+   destination and the sizes. It is written beside the script wherever `-Dest` points, so it's
+   always readable over the share from the build machine. `backup.log` in the destination has the history.
+4. **Restore:** in the hub UI, go to Settings → Backup and Restore and upload the `.lzf`. Upload
+   the File Manager files in the hub's File Manager.
+
+Notes: hub login security must be off, or the script gets a login page and fails loudly. The
+backups include `shc-config.json`, which holds the Maker API token, so keep the folder private.
+A local backup restores apps, devices and rules, but Z-Wave and Zigbee pairings live on the hub's
+radio, so moving to a *replacement* hub needs Hubitat's Hub Protect.
+
 ### Updating later
 
 **Automated (recommended):** with the mini-PC's backend folder shared to the build machine,

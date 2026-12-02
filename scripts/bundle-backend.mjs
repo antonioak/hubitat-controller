@@ -43,6 +43,15 @@ for (const dir of ["dist", "public"]) {
   cpSync(join(backend, dir), dst, { recursive: true });
 }
 
+// Hubitat backup scripts (run by a scheduled task on the mini-PC, not by the server).
+// Backups land in hub-backup/backups/ on the mini-PC, which deploy:minipc never touches.
+const hubBackupDst = join(out, "hub-backup");
+rmSync(hubBackupDst, { recursive: true, force: true });
+mkdirSync(hubBackupDst, { recursive: true });
+for (const f of ["backup-hub.ps1", "install-hub-backup.ps1"]) {
+  cpSync(join(here, "minipc", f), join(hubBackupDst, f));
+}
+
 // Standalone files — copy if present, warn (don't fail) if a config is missing.
 for (const f of ["package.json", "package-lock.json", "backend-config.json"]) {
   const src = join(backend, f);
